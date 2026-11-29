@@ -5,6 +5,7 @@ import 'bus_profile_screen.dart';
 import 'bus_search_overlay.dart';
 import 'qr_scan_screen.dart';
 import '../../core/utils/app_transitions.dart';
+import 'browse_buses_section.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -446,7 +447,19 @@ class _PlateLookupScreenState extends State<PlateLookupScreen> {
                         ),
                       ],
 
-
+                      const SizedBox(height: 24),
+                      BrowseBusesSection(
+                        onSelectBus: (bus) async {
+                          await _recordRecentPlate(bus.plateNumber);
+                          if (!mounted) return;
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => BusProfileScreen(bus: bus),
+                            ),
+                          );
+                        },
+                      ),
 
                       const SizedBox(height: 20),
 

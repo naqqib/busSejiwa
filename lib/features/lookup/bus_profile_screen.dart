@@ -5,6 +5,8 @@ import '../../core/utils/app_transitions.dart';
 
 import '../../core/services/firestore_service.dart';
 
+import 'package:qr_flutter/qr_flutter.dart';
+
 import '../rating/score_explanation_screen.dart'; // Naqqib import for the score explanation screen
 
 /// Displays the details, live safety rating, and recent violations of a bus.
@@ -50,10 +52,27 @@ class BusProfileScreen extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    IconButton(
-                      icon: const Icon(Icons.arrow_back, color: Colors.white),
-                      onPressed: () => Navigator.pop(context),
+                    Row(
+                      children: [
+                        IconButton(
+                          icon: const Icon(
+                            Icons.arrow_back,
+                            color: Colors.white,
+                          ),
+                          onPressed: () => Navigator.pop(context),
+                        ),
+                        const Spacer(),
+                        IconButton(
+                          tooltip: 'Show Bus QR',
+                          icon: const Icon(
+                            Icons.qr_code_2_rounded,
+                            color: Colors.white,
+                          ),
+                          onPressed: () => _showBusQrModal(context),
+                        ),
+                      ],
                     ),
+
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       child: Column(
@@ -124,10 +143,20 @@ class BusProfileScreen extends StatelessWidget {
               children: [
                 StaggeredEntrance(index: 0, child: _buildRatingSection(bus.id)),
                 const SizedBox(height: 18),
-                StaggeredEntrance(index: 1, child: _buildDetailsCard()),
+                if (bus.lastSpeedKmh != null) ...[
+                  StaggeredEntrance(
+                    index: 1,
+                    child: _LiveTelemetryBanner(
+                      speedKmh: bus.lastSpeedKmh!,
+                      lastSeenAt: bus.lastSeenAt,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ],
+                StaggeredEntrance(index: 2, child: _buildDetailsCard()),
                 const SizedBox(height: 22),
                 StaggeredEntrance(
-                  index: 2,
+                  index: 3,
                   child: _buildViolationsSection(bus.id),
                 ),
                 const SizedBox(height: 16),
@@ -495,6 +524,112 @@ class BusProfileScreen extends StatelessWidget {
       child: child,
     );
   }
+
+  void _showBusQrModal(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (context) => SafeArea(
+        child: SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFD6E4DF),
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                const Text(
+                  'Bus Boarding QR Code',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0B2E26),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${bus.plateNumber} • ${bus.operatorName}',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF5F7A72),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(
+                      color: const Color(0xFF1F6E5C).withValues(alpha: 0.25),
+                      width: 1.5,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF0B2E26).withValues(alpha: 0.06),
+                        blurRadius: 16,
+                        offset: const Offset(0, 6),
+                      ),
+                    ],
+                  ),
+                  child: QrImageView(
+                    data: bus.id,
+                    version: QrVersions.auto,
+                    size: 200,
+                    eyeStyle: const QrEyeStyle(
+                      eyeShape: QrEyeShape.square,
+                      color: Color(0xFF0B2E26),
+                    ),
+                    dataModuleStyle: const QrDataModuleStyle(
+                      dataModuleShape: QrDataModuleShape.square,
+                      color: Color(0xFF0B2E26),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE6F7F1),
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Text(
+                    'ID: ${bus.id}',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF1F6E5C),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Scan this code with BusSejiwa to open this bus profile instantly.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: Color(0xFF5F7A72)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _InfoRow extends StatelessWidget {
@@ -531,6 +666,78 @@ class _InfoRow extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _LiveTelemetryBanner extends StatelessWidget {
+  final double speedKmh;
+  final DateTime? lastSeenAt;
+
+  const _LiveTelemetryBanner({
+    required this.speedKmh,
+    this.lastSeenAt,
+  });
+
+  String _formatAgo(DateTime? dt) {
+    if (dt == null) return 'Synced via data.gov.my';
+    final diff = DateTime.now().difference(dt);
+    if (diff.inMinutes < 1) return 'Just now • data.gov.my';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago • data.gov.my';
+    if (diff.inHours < 24) return '${diff.inHours}h ago • data.gov.my';
+    return '${diff.inDays}d ago • data.gov.my';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isFast = speedKmh > 80;
+    final Color accent =
+        isFast ? const Color(0xFFD97706) : const Color(0xFF1F6E5C);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: isFast ? const Color(0xFFFEF3C7) : const Color(0xFFE6F7F1),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: accent.withValues(alpha: 0.25)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(9),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(Icons.speed_rounded, color: accent, size: 22),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Last Recorded Speed: ${speedKmh.toStringAsFixed(1)} km/h',
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0B2E26),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  _formatAgo(lastSeenAt),
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF5F7A72),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
