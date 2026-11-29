@@ -7,9 +7,12 @@ import { initializeApp, cert } from "firebase-admin/app";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import GtfsRealtimeBindings from "gtfs-realtime-bindings";
 
-const serviceAccount = JSON.parse(
-  fs.readFileSync(new URL("./serviceAccountKey.json", import.meta.url), "utf8")
-);
+const serviceAccount = process.env.FIREBASE_SERVICE_ACCOUNT
+  ? JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)
+  : JSON.parse(
+      fs.readFileSync(new URL("./serviceAccountKey.json", import.meta.url), "utf8")
+    );
+
 
 initializeApp({ credential: cert(serviceAccount) });
 const db = getFirestore();
@@ -262,16 +265,17 @@ async function syncFeed(cfg) {
 
     const ratingRef = db.collection("ratings").doc(busId);
     const existingRating = await ratingRef.get();
-    if (!existingRating.exists) {
+    if (!existingRating.exists || existingRating.data()?.score === 85.0) {
       batch.set(ratingRef, {
         busId,
-        score: 85.0,
-        tripsCounted: 5,
-        isProvisional: false,
+        score: 100.0,
+        tripsCounted: 0,
+        isProvisional: true,
         violationsLast30Days: 0,
         updatedAt: FieldValue.serverTimestamp(),
       });
     }
+
 
     console.log(`  [${cfg.prefix.toUpperCase()}] ${plateNumber.padEnd(10)} | ${routeLabel}`);
     count++;
