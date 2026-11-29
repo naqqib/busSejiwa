@@ -18,7 +18,7 @@ jobs:
 
       - name: Install script dependencies
         working-directory: scripts
-        run: npm install
+        run: rm -rf node_modules && npm install --no-audit --no-fund firebase-admin @google-cloud/firestore gtfs-realtime-bindings adm-zip
 
       - name: Sync live buses to Firestore
         working-directory: scripts
