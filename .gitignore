@@ -52,3 +52,7 @@ firebase-debug.log
 firestore-debug.log
 ui-debug.log
 .firebase/
+
+# Node.js backend sync scripts & Firebase Admin secrets
+scripts/node_modules/
+scripts/serviceAccountKey.json

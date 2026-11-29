@@ -80,7 +80,7 @@ class QuickCheckSection extends StatelessWidget {
         SizedBox(
           height: 176,
           child: StreamBuilder<List<Bus>>(
-            stream: firestore.streamBuses(),
+            stream: firestore.streamBuses(limit: 10),
             builder: (context, snapshot) {
               if (snapshot.connectionState == ConnectionState.waiting) {
                 return ListView.separated(
