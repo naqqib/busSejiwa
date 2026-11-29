@@ -5,6 +5,8 @@ import '../../core/utils/app_transitions.dart';
 
 import '../../core/services/firestore_service.dart';
 
+import '../rating/score_explanation_screen.dart'; // Naqqib import for the score explanation screen
+
 /// Displays the details, live safety rating, and recent violations of a bus.
 class BusProfileScreen extends StatelessWidget {
   const BusProfileScreen({super.key, required this.bus});
@@ -329,6 +331,27 @@ class BusProfileScreen extends StatelessWidget {
                     ),
                   ),
                 ],
+              ),
+              // naqqib: why this score button
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xFF1F6E5C),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => ScoreExplanationScreen(bus: bus),
+                    ),
+                  ),
+                  icon: const Icon(Icons.insights_rounded, size: 18),
+                  label: const Text(
+                    'Why this score?',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
               ),
             ],
           ),

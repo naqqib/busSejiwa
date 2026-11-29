@@ -14,6 +14,8 @@ import '../lookup/plate_lookup_screen.dart';
 import '../lookup/qr_scan_screen.dart';
 import 'quick_check_section.dart';
 
+import '../test_data/rating_test_data_seeder.dart'; // Naqqib import for the rating test data seeder
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -587,6 +589,41 @@ class _HomeScreenState extends State<HomeScreen> {
                         icon: const Icon(Icons.dataset_rounded),
                         label: const Text(
                           'Seed Demo Buses (Dev)',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      // naqqib: fake trips + rating (dev only)
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF1F6E5C),
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: const StadiumBorder(),
+                        ),
+                        onPressed: () async {
+                          final messenger = ScaffoldMessenger.of(context);
+                          messenger.showSnackBar(const SnackBar(
+                            content: Text('Simulating East-West Highway trips...'),
+                          ));
+                          try {
+                            final results = await RatingTestDataSeeder().seed();
+                            if (!mounted) return;
+                            final summary = results
+                                .map((r) => '${r.busId}: ${r.score.toStringAsFixed(1)}')
+                                .join(' · ');
+                            messenger.showSnackBar(
+                              SnackBar(content: Text('Ratings updated: $summary')),
+                            );
+                          } catch (e) {
+                            if (!mounted) return;
+                            messenger.showSnackBar(
+                              SnackBar(content: Text('Simulation failed: $e')),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.route_rounded),
+                        label: const Text(
+                          'Simulate Trips + Rate (Dev)',
                           style: TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ),
