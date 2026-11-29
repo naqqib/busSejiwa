@@ -25,6 +25,10 @@ class Bus {
   final String? inspectionStatus;
   final DateTime createdAt;
 
+  /// Live open-data telemetry synced from data.gov.my GTFS-RT (nullable for demo/express buses).
+  final double? lastSpeedKmh;
+  final DateTime? lastSeenAt;
+
   const Bus({
     required this.id,
     required this.plateNumber,
@@ -36,6 +40,8 @@ class Bus {
     this.permitStatus,
     this.inspectionStatus,
     required this.createdAt,
+    this.lastSpeedKmh,
+    this.lastSeenAt,
   });
 
   /// "wxy 1234", "WXY-1234" and "WXY1234" all become "WXY1234".
@@ -55,6 +61,8 @@ class Bus {
         permitStatus: map['permitStatus'] as String?,
         inspectionStatus: map['inspectionStatus'] as String?,
         createdAt: (map['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+        lastSpeedKmh: (map['lastSpeedKmh'] as num?)?.toDouble(),
+        lastSeenAt: (map['lastSeenAt'] as Timestamp?)?.toDate(),
       );
 
   factory Bus.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) =>
@@ -71,5 +79,7 @@ class Bus {
         'permitStatus': permitStatus,
         'inspectionStatus': inspectionStatus,
         'createdAt': Timestamp.fromDate(createdAt),
+        if (lastSpeedKmh != null) 'lastSpeedKmh': lastSpeedKmh,
+        if (lastSeenAt != null) 'lastSeenAt': Timestamp.fromDate(lastSeenAt!),
       };
 }

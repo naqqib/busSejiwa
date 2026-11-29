@@ -6,3 +6,4 @@ export 'operator.dart';
 export 'rating.dart';
 export 'trip.dart';
 export 'violation.dart';
+

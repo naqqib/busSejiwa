@@ -1,5 +1,4 @@
-import 'dart:math' as math;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Crisp 4-color Google "G" icon for Sign-In buttons.
 class GoogleGLogo extends StatelessWidget {

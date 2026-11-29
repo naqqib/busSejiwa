@@ -1,0 +1,99 @@
+import 'package:flutter_test/flutter_test.dart';
+
+/// Mirrors BusSejiwa's plate normalization used for Firestore `plateKey` lookup.
+String normalizePlate(String raw) {
+  return raw.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase();
+}
+
+/// Mirrors `_RiskStyle.fromScore` thresholds on BusProfileScreen & QuickCheckSection.
+String classifySafetyTier(double? score) {
+  if (score == null) return 'Unrated';
+  if (score >= 80) return 'Safe';
+  if (score >= 60) return 'Caution';
+  return 'High Risk';
+}
+
+/// Mirrors `_recordRecentPlate` deduplication and 5-item cap in PlateLookupScreen.
+List<String> recordRecentPlate(List<String> current, String newPlate) {
+  final formatted = newPlate.trim().toUpperCase();
+  if (formatted.isEmpty) return current;
+
+  final updated = List<String>.from(current)
+    ..remove(formatted)
+    ..insert(0, formatted);
+  if (updated.length > 5) updated.removeLast();
+  return updated;
+}
+
+void main() {
+  group('Plate Number Normalization', () {
+    test('removes spaces and converts lowercase to uppercase', () {
+      expect(normalizePlate('wxy 1234'), 'WXY1234');
+      expect(normalizePlate('  pln  3513  '), 'PLN3513');
+    });
+
+    test('strips dashes and punctuation from Malaysian plates', () {
+      expect(normalizePlate('WB-7691-P'), 'WB7691P');
+      expect(normalizePlate('JDT.9012'), 'JDT9012');
+    });
+
+    test('returns empty string for whitespace-only input', () {
+      expect(normalizePlate('   '), '');
+    });
+  });
+
+  group('Safety Rating Tier Classification', () {
+    test('returns Safe for scores >= 80', () {
+      expect(classifySafetyTier(100.0), 'Safe');
+      expect(classifySafetyTier(85.0), 'Safe');
+      expect(classifySafetyTier(80.0), 'Safe');
+    });
+
+    test('returns Caution for scores between 60 and 79.9', () {
+      expect(classifySafetyTier(79.9), 'Caution');
+      expect(classifySafetyTier(60.0), 'Caution');
+    });
+
+    test('returns High Risk for scores below 60', () {
+      expect(classifySafetyTier(59.9), 'High Risk');
+      expect(classifySafetyTier(0.0), 'High Risk');
+    });
+
+    test('returns Unrated when score is null', () {
+      expect(classifySafetyTier(null), 'Unrated');
+    });
+  });
+
+  group('Recent Search History', () {
+    test('inserts newest plate at index 0 and deduplicates', () {
+      final list1 = recordRecentPlate([], 'wxy 1234');
+      final list2 = recordRecentPlate(list1, 'pln 3513');
+      final list3 = recordRecentPlate(list2, 'WXY 1234');
+
+      expect(list3, ['WXY 1234', 'PLN 3513']);
+    });
+
+    test('caps history at 5 most recent plates', () {
+      var history = <String>[];
+      for (final plate in [
+        'WXY 1234',
+        'PNQ 5678',
+        'JDT 9012',
+        'PLN 3513',
+        'PJJ 4731',
+        'PLW 5947',
+      ]) {
+        history = recordRecentPlate(history, plate);
+      }
+
+      expect(history.length, 5);
+      expect(history.first, 'PLW 5947');
+      expect(history.contains('WXY 1234'), isFalse);
+    });
+
+    test('ignores empty or whitespace-only plates', () {
+      final result = recordRecentPlate(['WXY 1234'], '   ');
+      expect(result, ['WXY 1234']);
+    });
+  });
+}

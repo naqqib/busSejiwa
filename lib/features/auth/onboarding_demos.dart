@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Shared frosted-glass stage for all 3 onboarding mini-demos.
 class _DemoStage extends StatelessWidget {
