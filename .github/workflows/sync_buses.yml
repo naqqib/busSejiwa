@@ -4,7 +4,7 @@ on:
   schedule:
     # Runs automatically every 30 minutes
     - cron: "*/30 * * * *"
-  workflow_dispatch: # Lets you also click "Run workflow" manually anytime
+  workflow_dispatch:
 
 jobs:
   sync:
@@ -18,7 +18,10 @@ jobs:
 
       - name: Install script dependencies
         working-directory: scripts
-        run: npm install
+        run: |
+          rm -rf node_modules package-lock.json
+          [ -f package.json ] || npm init -y
+          npm install --no-audit --no-fund firebase-admin @google-cloud/firestore gtfs-realtime-bindings adm-zip
 
       - name: Sync live buses to Firestore
         working-directory: scripts
