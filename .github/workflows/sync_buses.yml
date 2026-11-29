@@ -1,0 +1,27 @@
+name: Sync Malaysia Buses (data.gov.my)
+
+on:
+  schedule:
+    # Runs automatically every 30 minutes
+    - cron: "*/30 * * * *"
+  workflow_dispatch: # Lets you also click "Run workflow" manually anytime
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install script dependencies
+        working-directory: scripts
+        run: npm install
+
+      - name: Sync live buses to Firestore
+        working-directory: scripts
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: node sync_malaysia_buses.mjs
