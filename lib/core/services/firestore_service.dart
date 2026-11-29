@@ -9,16 +9,22 @@ import '../models/models.dart';
 ///   final bus = await db.getBusByPlate('WXY 1234');
 class FirestoreService {
   FirestoreService({FirebaseFirestore? firestore})
-      : _db = firestore ?? FirebaseFirestore.instance;
+    : _db = firestore ?? FirebaseFirestore.instance;
 
   final FirebaseFirestore _db;
 
-  CollectionReference<Map<String, dynamic>> get _users => _db.collection('users');
-  CollectionReference<Map<String, dynamic>> get _operators => _db.collection('operators');
-  CollectionReference<Map<String, dynamic>> get _buses => _db.collection('buses');
-  CollectionReference<Map<String, dynamic>> get _trips => _db.collection('trips');
-  CollectionReference<Map<String, dynamic>> get _violations => _db.collection('violations');
-  CollectionReference<Map<String, dynamic>> get _ratings => _db.collection('ratings');
+  CollectionReference<Map<String, dynamic>> get _users =>
+      _db.collection('users');
+  CollectionReference<Map<String, dynamic>> get _operators =>
+      _db.collection('operators');
+  CollectionReference<Map<String, dynamic>> get _buses =>
+      _db.collection('buses');
+  CollectionReference<Map<String, dynamic>> get _trips =>
+      _db.collection('trips');
+  CollectionReference<Map<String, dynamic>> get _violations =>
+      _db.collection('violations');
+  CollectionReference<Map<String, dynamic>> get _ratings =>
+      _db.collection('ratings');
 
   // ---------------------------------------------------------------- Users
 
@@ -65,9 +71,13 @@ class FirestoreService {
     return snap.docs.map(Bus.fromDoc).toList();
   }
 
-  Stream<List<Bus>> streamBuses() => _buses
-      .snapshots()
-      .map((snap) => snap.docs.map(Bus.fromDoc).toList());
+  Stream<List<Bus>> streamBuses({int limit = 10}) {
+    return _db
+        .collection('buses')
+        .limit(limit)
+        .snapshots()
+        .map((snap) => snap.docs.map(Bus.fromDoc).toList());
+  }
 
   // ---------------------------------------------------------------- Trips
 
@@ -82,11 +92,10 @@ class FirestoreService {
     String tripId, {
     required GeoPoint location,
     required double speedKmh,
-  }) =>
-      _trips.doc(tripId).update({
-        'lastLocation': location,
-        'lastSpeedKmh': speedKmh,
-      });
+  }) => _trips.doc(tripId).update({
+    'lastLocation': location,
+    'lastSpeedKmh': speedKmh,
+  });
 
   /// Saves the final trip summary (status completed or discarded).
   Future<void> endTrip(Trip trip) => _trips.doc(trip.id).update(trip.toMap());
@@ -98,12 +107,18 @@ class FirestoreService {
       .map((snap) => snap.docs.map(Trip.fromDoc).toList());
 
   /// Completed trips of one bus, newest first (Bus Rating input).
-  Future<List<Trip>> getCompletedTripsForBus(String busId, {DateTime? since}) async {
+  Future<List<Trip>> getCompletedTripsForBus(
+    String busId, {
+    DateTime? since,
+  }) async {
     Query<Map<String, dynamic>> q = _trips
         .where('busId', isEqualTo: busId)
         .where('status', isEqualTo: TripStatus.completed.name);
     if (since != null) {
-      q = q.where('startTime', isGreaterThanOrEqualTo: Timestamp.fromDate(since));
+      q = q.where(
+        'startTime',
+        isGreaterThanOrEqualTo: Timestamp.fromDate(since),
+      );
     }
     final snap = await q.orderBy('startTime', descending: true).get();
     return snap.docs.map(Trip.fromDoc).toList();
@@ -119,9 +134,15 @@ class FirestoreService {
     DateTime? since,
     int? limit,
   }) async {
-    Query<Map<String, dynamic>> q = _violations.where('busId', isEqualTo: busId);
+    Query<Map<String, dynamic>> q = _violations.where(
+      'busId',
+      isEqualTo: busId,
+    );
     if (since != null) {
-      q = q.where('timestamp', isGreaterThanOrEqualTo: Timestamp.fromDate(since));
+      q = q.where(
+        'timestamp',
+        isGreaterThanOrEqualTo: Timestamp.fromDate(since),
+      );
     }
     q = q.orderBy('timestamp', descending: true);
     if (limit != null) q = q.limit(limit);
@@ -135,11 +156,12 @@ class FirestoreService {
   }
 
   /// Live alerts + Violation Log Review on the dashboard.
-  Stream<List<Violation>> streamRecentViolations({int limit = 50}) => _violations
-      .orderBy('timestamp', descending: true)
-      .limit(limit)
-      .snapshots()
-      .map((snap) => snap.docs.map(Violation.fromDoc).toList());
+  Stream<List<Violation>> streamRecentViolations({int limit = 50}) =>
+      _violations
+          .orderBy('timestamp', descending: true)
+          .limit(limit)
+          .snapshots()
+          .map((snap) => snap.docs.map(Violation.fromDoc).toList());
 
   // -------------------------------------------------------------- Ratings
 
