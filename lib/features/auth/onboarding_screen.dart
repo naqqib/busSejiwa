@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'onboarding_demos.dart';
 
@@ -16,17 +16,17 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   static const _slides = [
     _OnboardingSlide(
-      demo: const QrScanDemo(),
+      demo: QrScanDemo(),
       title: 'Instant Plate & QR Lookup',
       description: 'Type any Malaysian bus plate number or scan the bus QR code to inspect operator details before you board.',
     ),
     _OnboardingSlide(
-      demo: const LiveRatingDemo(),
+      demo: LiveRatingDemo(),
       title: 'Live Safety Ratings',
       description: 'Check real-time bus safety scores updated continuously from verified records and passenger reports.',
     ),
     _OnboardingSlide(
-      demo: const SpeedAlertDemo(),
+      demo: SpeedAlertDemo(),
       title: 'Speed & Violation Alerts',
       description: 'Stay aware of recent safety violations and speed alerts so every journey across Malaysia is safer.',
     ),

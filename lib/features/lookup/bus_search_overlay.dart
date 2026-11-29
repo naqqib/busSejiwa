@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 import 'dart:ui';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Frosted-glass searching overlay with a folded map & orbiting magnifying glass.
 class BusSearchOverlay extends StatefulWidget {

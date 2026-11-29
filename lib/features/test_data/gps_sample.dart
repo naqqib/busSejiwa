@@ -74,7 +74,7 @@ class GpsSample {
       };
 }
 
-String _csvQuote(String s) => '"' + s.replaceAll('"', "'") + '"';
+String _csvQuote(String s) => '"${s.replaceAll('"', "'")}"';
 
 /// distance between 2 points in km
 double haversineKm(double lat1, double lng1, double lat2, double lng2) {

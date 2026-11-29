@@ -251,6 +251,7 @@ async function syncFeed(cfg) {
         operatorName: cfg.operatorName,
         route: routeLabel,
         model: cfg.model,
+        busType: "stage",
         lastLat: lat,
         lastLng: lng,
         lastSpeedKmh: speedKmh,
