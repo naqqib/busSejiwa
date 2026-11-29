@@ -240,10 +240,16 @@ async function syncFeed(cfg) {
 
     const lat = v.position?.latitude ?? null;
     const lng = v.position?.longitude ?? null;
+    // data.gov.my bus feeds already report speed in km/h (not m/s).
+    // Filter out negative values or raw GPS spikes above 110 km/h.
+    const rawSpeed = v.position?.speed;
     const speedKmh =
-      v.position?.speed != null
-        ? Number((v.position.speed * 3.6).toFixed(1))
-        : null;
+      rawSpeed != null && rawSpeed >= 0 && rawSpeed <= 110
+        ? Number(rawSpeed.toFixed(1))
+        : rawSpeed != null
+          ? 0
+          : null;
+
 
     batch.set(
       db.collection("buses").doc(busId),
