@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import '../../core/services/auth_service.dart';
-import '../home/home_screen.dart';
+import '../dashboard/dashboard_gate.dart';
 import 'welcome_screen.dart'; 
 
 class AuthGate extends StatelessWidget {
@@ -17,7 +17,7 @@ class AuthGate extends StatelessWidget {
           );
         }
         if (snapshot.hasData) {
-          return const HomeScreen();
+          return const DashboardGate();
         }
         return const WelcomeScreen(); 
       },
