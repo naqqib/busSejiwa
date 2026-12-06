@@ -8,12 +8,27 @@ import '../../core/services/firestore_service.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../rating/score_explanation_screen.dart'; // Naqqib import for the score explanation screen
+import '../speed_alert/active_bus_session_controller.dart';
+import '../speed_alert/open_live_speed_button.dart';
 
 /// Displays the details, live safety rating, and recent violations of a bus.
-class BusProfileScreen extends StatelessWidget {
+class BusProfileScreen extends StatefulWidget {
   const BusProfileScreen({super.key, required this.bus});
 
   final Bus bus;
+
+  @override
+  State<BusProfileScreen> createState() => _BusProfileScreenState();
+}
+
+class _BusProfileScreenState extends State<BusProfileScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ActiveBusSessionController.instance.setActiveBus(widget.bus);
+    });
+  }
 
   /// Picks a safety status color based on the 0–100 score.
   Color _scoreColor(double score) {
@@ -89,7 +104,7 @@ class BusProfileScreen extends StatelessWidget {
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: Text(
-                              bus.plateNumber,
+                              widget.bus.plateNumber,
                               style: const TextStyle(
                                 fontSize: 20,
                                 fontWeight: FontWeight.w900,
@@ -100,7 +115,7 @@ class BusProfileScreen extends StatelessWidget {
                           ),
                           const SizedBox(height: 12),
                           Text(
-                            bus.operatorName,
+                            widget.bus.operatorName,
                             style: const TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.w700,
@@ -118,7 +133,7 @@ class BusProfileScreen extends StatelessWidget {
                               const SizedBox(width: 6),
                               Expanded(
                                 child: Text(
-                                  bus.route,
+                                  widget.bus.route,
                                   style: const TextStyle(
                                     fontSize: 13,
                                     color: Colors.white70,
@@ -141,14 +156,14 @@ class BusProfileScreen extends StatelessWidget {
             child: ListView(
               padding: const EdgeInsets.all(20),
               children: [
-                StaggeredEntrance(index: 0, child: _buildRatingSection(bus.id)),
+                StaggeredEntrance(index: 0, child: _buildRatingSection(widget.bus.id)),
                 const SizedBox(height: 18),
-                if (bus.lastSpeedKmh != null) ...[
+                if (widget.bus.lastSpeedKmh != null) ...[
                   StaggeredEntrance(
                     index: 1,
                     child: _LiveTelemetryBanner(
-                      speedKmh: bus.lastSpeedKmh!,
-                      lastSeenAt: bus.lastSeenAt,
+                      speedKmh: widget.bus.lastSpeedKmh!,
+                      lastSeenAt: widget.bus.lastSeenAt,
                     ),
                   ),
                   const SizedBox(height: 16),
@@ -157,7 +172,12 @@ class BusProfileScreen extends StatelessWidget {
                 const SizedBox(height: 22),
                 StaggeredEntrance(
                   index: 3,
-                  child: _buildViolationsSection(bus.id),
+                  child: _buildViolationsSection(widget.bus.id),
+                ),
+                const SizedBox(height: 16),
+                StaggeredEntrance(
+                  index: 4,
+                  child: OpenLiveSpeedButton(bus: widget.bus),
                 ),
                 const SizedBox(height: 16),
               ],
@@ -197,19 +217,19 @@ class BusProfileScreen extends StatelessWidget {
           _InfoRow(
             icon: Icons.business_rounded,
             label: 'Operator',
-            value: bus.operatorName,
+            value: widget.bus.operatorName,
           ),
           const Divider(height: 20),
           _InfoRow(
             icon: Icons.alt_route_rounded,
             label: 'Route',
-            value: bus.route,
+            value: widget.bus.route,
           ),
           const Divider(height: 20),
           _InfoRow(
             icon: Icons.directions_bus_filled_rounded,
             label: 'Model',
-            value: bus.model,
+            value: widget.bus.model,
           ),
         ],
       ),
@@ -372,7 +392,7 @@ class BusProfileScreen extends StatelessWidget {
                   onPressed: () => Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (_) => ScoreExplanationScreen(bus: bus),
+                      builder: (_) => ScoreExplanationScreen(bus: widget.bus),
                     ),
                   ),
                   icon: const Icon(Icons.insights_rounded, size: 18),
@@ -559,7 +579,7 @@ class BusProfileScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '${bus.plateNumber} • ${bus.operatorName}',
+                  '${widget.bus.plateNumber} • ${widget.bus.operatorName}',
                   style: const TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -585,7 +605,7 @@ class BusProfileScreen extends StatelessWidget {
                     ],
                   ),
                   child: QrImageView(
-                    data: bus.id,
+                    data: widget.bus.id,
                     version: QrVersions.auto,
                     size: 200,
                     eyeStyle: const QrEyeStyle(
@@ -609,7 +629,7 @@ class BusProfileScreen extends StatelessWidget {
                     borderRadius: BorderRadius.circular(99),
                   ),
                   child: Text(
-                    'ID: ${bus.id}',
+                    'ID: ${widget.bus.id}',
                     style: const TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
