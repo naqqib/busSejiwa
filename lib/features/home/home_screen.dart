@@ -15,6 +15,7 @@ import '../lookup/qr_scan_screen.dart';
 import 'quick_check_section.dart';
 
 import '../test_data/rating_test_data_seeder.dart'; // Naqqib import for the rating test data seeder
+import '../speed_alert/live_speed_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -333,7 +334,14 @@ class _HomeScreenState extends State<HomeScreen> {
                     _ServiceItem(
                       icon: Icons.speed_rounded,
                       label: 'Live Speed',
-                      onTap: () => _showComingSoon('Live Speed'),
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const LiveSpeedScreen(),
+                          ),
+                        );
+                      },
                     ),
                     _ServiceItem(
                       icon: Icons.report_gmailerrorred_rounded,
