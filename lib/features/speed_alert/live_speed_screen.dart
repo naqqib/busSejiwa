@@ -42,6 +42,16 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen> {
   int _violationsThisTrip = 0;
   bool _hasLocationPermission = true;
 
+  // --- live position for the operator dashboard ---
+  Timer? _heartbeat;
+  DateTime? _tripStart;
+  bool _hasFix = false; // true after the first real GPS position
+  bool _tripEnded = false;
+  double _maxSpeedKmh = 0;
+  double _speedSum = 0;
+  int _speedCount = 0;
+  double _distanceM = 0;
+
   @override
   void initState() {
     super.initState();
@@ -56,6 +66,8 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen> {
   @override
   void dispose() {
     _positionStream?.cancel();
+    _heartbeat?.cancel();
+    _endTrip(); // close the trip so it leaves the dashboard's live map
     super.dispose();
   }
 
@@ -64,6 +76,17 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen> {
     final user = AuthService().currentUser;
     if (bus != null && user != null) {
       _currentTripId = await _repository.startTrip(bus.id, user.uid);
+      _tripStart = DateTime.now();
+      if (!mounted) {
+        // screen was closed while the trip was being created
+        await _endTrip();
+        return;
+      }
+      // every 2 s: send the latest position and speed to the dashboard
+      _heartbeat = Timer.periodic(
+        const Duration(seconds: 2),
+        (_) => _publishProgress(),
+      );
     }
   }
 
@@ -137,9 +160,19 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen> {
 
     _mapController.move(latLng, 16.0);
 
+    if (_hasFix) {
+      _distanceM += Geolocator.distanceBetween(
+        _currentLocation.latitude,
+        _currentLocation.longitude,
+        latLng.latitude,
+        latLng.longitude,
+      );
+    }
+
     setState(() {
       _currentLocation = latLng;
       _currentSpeedKmh = speed;
+      _hasFix = true;
     });
 
     // Check speed limit
@@ -154,6 +187,67 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen> {
     }
 
     _checkViolation();
+  }
+
+  /// Sends the latest position and speed to the trip document so the operator
+  /// dashboard can show this bus live. Called every 2 seconds by the
+  /// heartbeat, so it also works when the bus is stopped and in demo mode
+  /// (speed slider).
+  void _publishProgress() {
+    final id = _currentTripId;
+    if (id == null || !_hasFix || _tripEnded) return;
+
+    if (_currentSpeedKmh > _maxSpeedKmh) _maxSpeedKmh = _currentSpeedKmh;
+    _speedSum += _currentSpeedKmh;
+    _speedCount++;
+
+    FirestoreService()
+        .updateTripProgress(
+          id,
+          location: GeoPoint(
+            _currentLocation.latitude,
+            _currentLocation.longitude,
+          ),
+          speedKmh: _currentSpeedKmh,
+        )
+        .catchError((Object e) {
+      debugPrint('Trip progress update failed: $e');
+    });
+  }
+
+  /// Closes the trip: status completed (or discarded if there was never a GPS
+  /// fix) with the trip summary. Rating only counts completed trips.
+  Future<void> _endTrip() async {
+    final id = _currentTripId;
+    final bus = ActiveBusSessionController.instance.activeBus;
+    final user = AuthService().currentUser;
+    if (id == null || _tripEnded) return;
+    _tripEnded = true;
+    _heartbeat?.cancel();
+    if (bus == null || user == null) return;
+
+    try {
+      await FirestoreService().endTrip(
+        Trip(
+          id: id,
+          busId: bus.id,
+          userId: user.uid,
+          startTime: _tripStart ?? DateTime.now(),
+          endTime: DateTime.now(),
+          status: _hasFix ? TripStatus.completed : TripStatus.discarded,
+          distanceKm: _distanceM / 1000,
+          maxSpeedKmh: _maxSpeedKmh,
+          avgSpeedKmh: _speedCount == 0 ? 0 : _speedSum / _speedCount,
+          violationCount: _violationsThisTrip,
+          lastLocation: _hasFix
+              ? GeoPoint(_currentLocation.latitude, _currentLocation.longitude)
+              : null,
+          lastSpeedKmh: _currentSpeedKmh,
+        ),
+      );
+    } catch (e) {
+      debugPrint('Failed to end trip: $e');
+    }
   }
 
   void _checkViolation() {
