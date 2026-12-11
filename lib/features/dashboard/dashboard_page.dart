@@ -4,6 +4,8 @@ import '../../core/models/models.dart';
 import '../../core/services/auth_service.dart';
 import '../../core/services/firestore_service.dart';
 import 'dashboard_service.dart';
+import 'live_monitoring/live_monitoring_page.dart';
+import 'violations/violations_page.dart';
 
 /// Operator & Admin Dashboard shell (proposal 5.1).
 /// Sections are placeholders now; each is built in its own step.
@@ -29,9 +31,9 @@ class _DashboardPageState extends State<DashboardPage> {
   Widget _body() {
     switch (_index) {
       case 0:
-        return const _Placeholder('Live Bus Monitoring (next step)');
+        return LiveMonitoringPage(user: widget.user);
       case 1:
-        return const _Placeholder('Violation Log Review');
+        return ViolationsPage(user: widget.user);
       case 2:
         return const _Placeholder('Coaching Reports');
       default:
