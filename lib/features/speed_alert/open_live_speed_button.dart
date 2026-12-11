@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 import '../../core/models/models.dart';
-import '../../core/utils/app_transitions.dart';
 import 'active_bus_session_controller.dart';
 import 'live_speed_screen.dart';
 
@@ -10,7 +9,7 @@ class OpenLiveSpeedButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return SizedBox(
       width: double.infinity,
       child: ElevatedButton.icon(
         style: ElevatedButton.styleFrom(
