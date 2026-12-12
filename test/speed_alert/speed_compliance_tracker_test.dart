@@ -87,7 +87,7 @@ void main() {
       final u1 = tracker.processSample(
         lat: 5.501,
         lng: 101.301,
-        speedKmh: 72,
+        speedKmh: 76, // 50%+ over = critical
         resolvedLimit: limit,
         timestamp: t1.add(const Duration(seconds: 4)),
         skipSmoothing: true,
@@ -107,7 +107,7 @@ void main() {
       expect(u2.completedEpisode, isNotNull);
       final ep = u2.completedEpisode!;
       expect(ep.durationSec, 6);
-      expect(ep.peakSpeedKmh, 72);
+      expect(ep.peakSpeedKmh, 76);
       expect(ep.limitKmh, 50);
       expect(ep.highRiskZone, isTrue);
       expect(ep.roadName, 'Gerik Curve');
@@ -138,11 +138,11 @@ void main() {
       );
       expect(warn.alertToTrigger, Severity.warning);
 
-      // Escalate to danger (+12 km/h)
+      // danger now (96+ on 80)
       final danger = tracker.processSample(
         lat: 3.0,
         lng: 101.7,
-        speedKmh: 92,
+        speedKmh: 97,
         resolvedLimit: limit,
         timestamp: t0.add(const Duration(seconds: 5)),
         skipSmoothing: true,
@@ -153,7 +153,7 @@ void main() {
       final repeat = tracker.processSample(
         lat: 3.0,
         lng: 101.7,
-        speedKmh: 93,
+        speedKmh: 98,
         resolvedLimit: limit,
         timestamp: t0.add(const Duration(seconds: 6)),
         skipSmoothing: true,

@@ -1,35 +1,43 @@
-/// all the numbers for the bus rating are kept here
-/// so if we want to tune the score we only change this file
-/// (also explained in docs/rating_algorithm.md)
+/// all the numbers for the bus rating are here
+/// want to tune the score? only change this file
+///
+/// score only looks at speed: how often, how long, how far over the limit
 class RatingConfig {
   const RatingConfig({
     this.baseScore = 100,
-    this.halfLifeDays = 30,
-    this.windowDays = 90,
+    this.halfLifeDays = 15,
+    this.windowDays = 45,
     this.minExposureKm = 100,
     this.maxGpsAccuracyM = 30,
     this.minTripDuration = const Duration(minutes: 5),
     this.minTripDistanceKm = 2,
+    this.fixedLimitKmh,
+    this.fallbackLimitKmh = 60,
+    this.graceExpresswaySec = 180,
+    this.graceMainRoadSec = 120,
+    this.graceStateRoadSec = 60,
+    this.graceNormalSec = 30,
+    this.harshFlagWindow = const Duration(hours: 24),
+    this.harshFlagCount = 5,
     this.frequencyWeight = 3,
-    this.frequencyCap = 25,
-    this.durationWeight = 1,
-    this.durationCap = 25,
-    this.magnitudeWeight = 0.5,
-    this.magnitudeCap = 20,
-    this.harshWeight = 2,
-    this.harshCap = 10,
-    this.highRiskWeight = 3,
-    this.highRiskCap = 20,
+    this.frequencyCap = 40,
+    this.durationWeight = 0.5,
+    this.durationCap = 30,
+    this.fastPercent = 20,
+    this.fastPoints = 3,
+    this.dangerPercent = 50,
+    this.dangerPoints = 10,
+    this.magnitudeCap = 30,
   });
 
   /// every bus starts with this score
   final double baseScore;
 
-  /// half life for time decay, after 30 days an event only counts half
+  /// half life for time decay, after 15 days an event only counts half
   /// weight = 0.5 ^ (ageDays / halfLifeDays)
   final double halfLifeDays;
 
-  /// anything older than this we just ignore
+  /// anything older than this (45 days = 1.5 months) we just ignore
   final int windowDays;
 
   /// minimum km when dividing per 100 km, so 1 short trip with 1 violation
@@ -41,7 +49,34 @@ class RatingConfig {
   final Duration minTripDuration;
   final double minTripDistanceKm;
 
-  // penalty weights, everything is per 100 km and each one has a max (cap)
+  /// null = use each road's own limit (saved by speed alert)
+  /// put a number like 80 if you want one limit for all roads
+  final double? fixedLimitKmh;
+
+  /// if a violation has no limit saved (old data / road not found), use 60
+  final double fallbackLimitKmh;
+
+  /// which limit to check against
+  double limitFrom(double savedLimitKmh) =>
+      fixedLimitKmh ?? (savedLimitKmh > 0 ? savedLimitKmh : fallbackLimitKmh);
+
+  // short speeding (like overtaking) is ok, it only counts after:
+  //   expressway          3 min
+  //   trunk / primary     2 min
+  //   secondary           1 min
+  //   other roads         30 s
+  // 50%+ over counts straight away
+  final int graceExpresswaySec;
+  final int graceMainRoadSec;
+  final int graceStateRoadSec;
+  final int graceNormalSec;
+
+  // harsh braking and curves dont take points (phone gps not accurate enough)
+  // we just flag the bus for admin if it has 5+ harsh events in 24 hours
+  final Duration harshFlagWindow;
+  final int harshFlagCount;
+
+  // points lost, everything is per 100 km and each one has a max (cap)
   // all the caps add up to 100
 
   /// points per speeding event (per 100 km)
@@ -52,21 +87,17 @@ class RatingConfig {
   final double durationWeight;
   final double durationCap;
 
-  /// we square the excess so 1 really bad event (like gerik, 114.7 km/h on
-  /// a 60 curve) counts way more than a few small ones at 10% over
-  final double magnitudeWeight;
+  /// 20%+ over the limit = 3 extra points (96+ on an 80 road)
+  final double fastPercent;
+  final double fastPoints;
+
+  /// 50%+ over the limit = 10 extra points (120+ on an 80 road)
+  /// gerik crash was 114.7 km/h on a 60 road, around 90% over
+  final double dangerPercent;
+  final double dangerPoints;
   final double magnitudeCap;
 
-  /// points per harsh brake / acceleration (per 100 km)
-  final double harshWeight;
-  final double harshCap;
-
-  /// points per speeding event on curves or hills (per 100 km)
-  final double highRiskWeight;
-  final double highRiskCap;
-
-  double get totalCap =>
-      frequencyCap + durationCap + magnitudeCap + harshCap + highRiskCap;
+  double get totalCap => frequencyCap + durationCap + magnitudeCap;
 
   static const RatingConfig standard = RatingConfig();
 }
@@ -76,8 +107,6 @@ class PenaltyKey {
   static const frequency = 'frequency';
   static const duration = 'duration';
   static const magnitude = 'magnitude';
-  static const harshEvents = 'harshEvents';
-  static const highRiskZone = 'highRiskZone';
 
-  static const all = [frequency, duration, magnitude, harshEvents, highRiskZone];
+  static const all = [frequency, duration, magnitude];
 }

@@ -1,12 +1,11 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import '../../core/models/models.dart';
 import '../../core/services/firestore_service.dart';
 import 'rating_engine.dart';
 
-/// gets trips + violations from firestore and saves the rating.
-///
-/// hafiz: call this after endTrip so the score updates
-///   await db.endTrip(finishedTrip);
-///   await RatingService().onTripEnded(finishedTrip);
+/// gets trips + violations from firestore and saves the rating
+/// live speed calls refreshRating() when a trip ends
 class RatingService {
   RatingService({FirestoreService? db, RatingEngine? engine})
       : _db = db ?? FirestoreService(),
@@ -31,9 +30,13 @@ class RatingService {
     );
   }
 
-  /// calculate and save to ratings/{busId}
+  /// calculate and save. no trips = delete rating (no fake 100)
   Future<RatingResult> refreshRating(String busId, {DateTime? now}) async {
     final result = await calculate(busId, now: now);
+    if (result.notRated) {
+      await FirebaseFirestore.instance.collection('ratings').doc(busId).delete();
+      return result;
+    }
     final previous = await _db.getRating(busId);
     await _db.saveRating(result.toRating(previousTrend: previous?.trend ?? const []));
     return result;

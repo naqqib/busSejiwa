@@ -4,9 +4,15 @@ import '../../core/models/bus.dart';
 import 'local_zone_repository.dart';
 import 'speed_zone.dart';
 
+/// simpleTable (default): one limit per road type for all buses
+///   90 expressway, 80 federal/state, 60 town, 50 taman, 30 station
+/// advanced: hafiz's full rules (bus type, urban, school zone, curves)
+enum LimitPolicy { simpleTable, advanced }
+
 /// Resolves the effective bus speed limit by intersecting road limits,
 /// bus-classification caps (APAD/JPJ SLD), urban heuristics, and sensitive zones.
 class SpeedLimitResolver {
+  final LimitPolicy policy;
   final LocalZoneRepository zoneRepository;
   final List<TimeWindow>? schoolWindows;
   final bool alwaysOnSchoolCaution;
@@ -16,6 +22,7 @@ class SpeedLimitResolver {
   final Duration maxCacheAge;
 
   SpeedLimitResolver({
+    this.policy = LimitPolicy.simpleTable,
     LocalZoneRepository? zoneRepository,
     this.schoolWindows,
     this.alwaysOnSchoolCaution = false,
@@ -35,6 +42,22 @@ class SpeedLimitResolver {
     return clean;
   }
 
+  /// bus limit by road type (same for every bus)
+  static double simpleBusLimitFor(String? highway) {
+    final roadClass = normalizeRoadClass(highway);
+    return switch (roadClass) {
+      'motorway' => 90.0,
+      'trunk' || 'primary' || 'secondary' => 80.0,
+      'tertiary' || 'unclassified' || 'busway' || 'road' => 60.0,
+      'residential' => 50.0,
+      'living_street' || 'service' => 30.0,
+      _ => 60.0,
+    };
+  }
+
+  /// no road found / no internet
+  static const double simpleFallbackKmh = 60.0;
+
   /// Legal / operational speed cap (km/h) for [busType] on OSM [highway].
   ///
   /// Express, Excursion, and Charter buses are hard-capped at 90 km/h (SLD),
@@ -44,6 +67,7 @@ class SpeedLimitResolver {
     String? highway, {
     bool isOneway = true,
   }) {
+    if (policy == LimitPolicy.simpleTable) return simpleBusLimitFor(highway);
     final roadClass = normalizeRoadClass(highway);
     final isStage = busType == BusType.stage;
 
@@ -240,6 +264,7 @@ class SpeedLimitResolver {
         ? LimitSource.defaultFallback
         : LimitSource.highwayFallback;
     var hasExplicitTag = false;
+    final advanced = policy == LimitPolicy.advanced;
 
     if (effectiveRoad != null) {
       if (effectiveRoad.busMaxspeedKmh != null) {
@@ -247,10 +272,10 @@ class SpeedLimitResolver {
         source = LimitSource.explicitBusTag;
         hasExplicitTag = true;
       } else {
-        final conditional = parseConditionalSpeed(
-          effectiveRoad.conditionalMaxspeed,
-          currentTime,
-        );
+        // school hours limit, advanced only
+        final conditional = advanced
+            ? parseConditionalSpeed(effectiveRoad.conditionalMaxspeed, currentTime)
+            : null;
         final posted = effectiveRoad.maxspeedKmh ??
             parseOsmSpeed(effectiveRoad.sourceMaxspeed);
         if (conditional != null && posted != null) {
@@ -286,7 +311,7 @@ class SpeedLimitResolver {
         roadLimit = federalCap;
       }
 
-      if (!hasExplicitTag) {
+      if (advanced && !hasExplicitTag) {
         final isUrban = _isUrbanContext(
           effectiveRoad,
           nearbyBusStopCount: nearbyBusStopCount,
@@ -302,33 +327,37 @@ class SpeedLimitResolver {
         }
       }
 
-      if (effectiveRoad.isUnpaved) {
+      if (advanced && effectiveRoad.isUnpaved) {
         roadLimit = math.min(roadLimit, 40.0);
       }
-      if (effectiveRoad.hasTrafficCalming) {
+      if (advanced && effectiveRoad.hasTrafficCalming) {
         roadLimit = math.min(roadLimit, 30.0);
       }
-      if ((effectiveRoad.hasSharpCurve || effectiveRoad.hasSteepIncline) &&
+      if (advanced &&
+          (effectiveRoad.hasSharpCurve || effectiveRoad.hasSteepIncline) &&
           source != LimitSource.explicitBusTag) {
         roadLimit = math.max(30.0, math.min(roadLimit, busClassCap - 10.0));
       }
-    } else if (nearbyBusStopCount >= 3) {
+    } else if (advanced && nearbyBusStopCount >= 3) {
       roadLimit = math.min(roadLimit, 50.0);
       source = LimitSource.urbanHeuristic;
     }
 
     // Merge offline geofences and OSM POIs into strictest sensitive zone cap.
+    // school / hospital zones, advanced only
     final osmZones = effectiveRoad?.nearbyPois.map((p) => p.toSpeedZone(
               schoolWindows: schoolWindows,
               alwaysOnSchoolCaution: alwaysOnSchoolCaution,
             )) ??
         const <SpeedZone>[];
-    final strictestZone = zoneRepository.strictestZoneAt(
-      lat,
-      lng,
-      currentTime,
-      extraZones: osmZones,
-    );
+    final strictestZone = advanced
+        ? zoneRepository.strictestZoneAt(
+            lat,
+            lng,
+            currentTime,
+            extraZones: osmZones,
+          )
+        : null;
     final zoneCap = strictestZone?.effectiveLimitAt(currentTime);
 
     var effectiveLimit = math.min(roadLimit, busClassCap);
@@ -381,7 +410,9 @@ class SpeedLimitResolver {
   }
 
   double _conservativeFallbackFor(BusType busType) =>
-      busType == BusType.stage ? 50.0 : 60.0;
+      policy == LimitPolicy.simpleTable
+          ? simpleFallbackKmh
+          : (busType == BusType.stage ? 50.0 : 60.0);
 
   bool _isUrbanContext(RoadData road, {required int nearbyBusStopCount}) {
     final zoneTraffic = road.zoneTraffic?.toLowerCase() ?? '';

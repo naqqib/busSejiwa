@@ -38,6 +38,9 @@ class ScoreExplanation {
     required this.highlights,
     required this.items,
     required this.isProvisional,
+    this.notRated = false,
+    this.stats = const [],
+    this.rules = const [],
   });
 
   final double score;
@@ -51,21 +54,25 @@ class ScoreExplanation {
   final List<ExplanationItem> items;
   final bool isProvisional;
 
+  /// no passenger has recorded a trip on this bus yet
+  final bool notRated;
+
+  /// big numbers for the "at a glance" tiles
+  final List<GlanceStat> stats;
+
+  /// short rule chips, e.g. "Limit 80 km/h"
+  final List<String> rules;
+
   static const _titles = {
-    PenaltyKey.frequency: 'Speeding frequency',
-    PenaltyKey.duration: 'Time spent speeding',
-    PenaltyKey.magnitude: 'How far over the limit',
-    PenaltyKey.harshEvents: 'Harsh braking / acceleration',
-    PenaltyKey.highRiskZone: 'Speeding in high-risk zones',
+    PenaltyKey.frequency: 'How often',
+    PenaltyKey.duration: 'How long',
+    PenaltyKey.magnitude: 'How fast',
   };
 
   static const _descriptions = {
     PenaltyKey.frequency: 'How often the bus went above the road speed limit.',
     PenaltyKey.duration: 'How long the bus stayed above the limit each time.',
-    PenaltyKey.magnitude: 'How many percent above the limit the bus was driven.',
-    PenaltyKey.harshEvents: 'Sudden braking or acceleration detected on trips.',
-    PenaltyKey.highRiskZone:
-        'Speeding on sharp curves, hilly stretches and other dangerous sections.',
+    PenaltyKey.magnitude: 'Extra points lost when the bus went far above the limit.',
   };
 
   static String titleFor(String key) => _titles[key] ?? key;
@@ -77,16 +84,11 @@ class ScoreExplanation {
       final rate = d.ratePer100Km;
       switch (d.key) {
         case PenaltyKey.frequency:
-          return '${_fmt(rate)} speeding events per 100 km';
+          return '${_fmt(rate)} per 100 km';
         case PenaltyKey.duration:
-          return '${_fmt(rate)} minutes above the limit per 100 km';
+          return '${_fmt(rate)} min per 100 km';
         case PenaltyKey.magnitude:
-          return 'Excess-speed index ${_fmt(rate)} per 100 km '
-              '(one event at 30% over = 9, at 10% over = 1)';
-        case PenaltyKey.harshEvents:
-          return '${_fmt(rate)} harsh events per 100 km';
-        case PenaltyKey.highRiskZone:
-          return '${_fmt(rate)} high-risk-zone events per 100 km';
+          return '${_fmt(rate)} pts per 100 km';
       }
       return _fmt(rate);
     }
@@ -98,13 +100,22 @@ class ScoreExplanation {
               description: _descriptions[d.key] ?? '',
               points: d.points,
               cap: d.cap,
-              detail: (d.isCapped ? 'Maximum penalty reached. ' : '') + detailFor(d),
+              detail: (d.isCapped ? 'Max reached · ' : '') + detailFor(d),
             ))
         .toList();
 
     final highlights = <String>[
       '${r.violationsLast30Days} speeding '
-          '${r.violationsLast30Days == 1 ? 'event' : 'events'} logged in the last 30 days',
+          '${r.violationsLast30Days == 1 ? 'event' : 'events'} counted in the last 30 days',
+      if (config.fixedLimitKmh != null)
+        'Speeding means going over ${config.fixedLimitKmh!.toStringAsFixed(0)} km/h, '
+            'and only counts after ${config.graceNormalSec} seconds'
+      else
+        'Each road has its own limit (90 expressway, 80 main road, 60 town). '
+            'Short speeding is forgiven: ${config.graceExpresswaySec ~/ 60} min on '
+            'expressways, ${config.graceMainRoadSec ~/ 60} min on main roads, '
+            '${config.graceStateRoadSec ~/ 60} min on state roads, '
+            '${config.graceNormalSec} s in town',
       'Based on ${r.tripsCounted} ${r.tripsCounted == 1 ? 'trip' : 'trips'} '
           '(${r.distanceKm.toStringAsFixed(0)} km) in the last ${config.windowDays} days',
       if (r.tripsExcluded > 0)
@@ -114,14 +125,52 @@ class ScoreExplanation {
           '${config.halfLifeDays.toStringAsFixed(0)} days',
     ];
 
+    final stats = [
+      GlanceStat('${r.violationsLast30Days}', 'speeding', '30 days'),
+      GlanceStat('${r.tripsCounted}', r.tripsCounted == 1 ? 'ride' : 'rides', '${config.windowDays} days'),
+      GlanceStat('${r.distanceKm.toStringAsFixed(0)} km', 'checked', '${config.windowDays} days'),
+    ];
+    final rules = _rules(config,
+        excluded: r.tripsExcluded > 0 ? '${r.tripsExcluded} bad-GPS trips skipped' : null);
+
+    if (r.notRated) {
+      return ScoreExplanation(
+        score: r.score,
+        band: ScoreBand.good,
+        summary: 'No rides recorded on this bus yet.',
+        highlights: const [
+          'Turn on Live Speed when you ride it to help rate it',
+        ],
+        items: const [],
+        isProvisional: true,
+        notRated: true,
+      );
+    }
     return ScoreExplanation._build(
       score: r.score,
       items: items,
       highlights: highlights,
       isProvisional: r.isProvisional,
       tripsCounted: r.tripsCounted,
+      stats: stats,
+      rules: rules,
     );
   }
+
+  /// the rules as short chips
+  static List<String> _rules(RatingConfig config, {String? excluded}) => [
+        if (config.fixedLimitKmh != null)
+          'Limit ${config.fixedLimitKmh!.toStringAsFixed(0)} km/h'
+        else
+          'Limit by road type',
+        if (config.fixedLimitKmh != null)
+          'Counts after ${config.graceNormalSec} s'
+        else
+          'Counts after ${config.graceNormalSec} s – ${config.graceExpresswaySec ~/ 60} min',
+        'Last ${config.windowDays} days',
+        'Half weight every ${config.halfLifeDays.toStringAsFixed(0)} days',
+        if (excluded != null) excluded,
+      ];
 
   /// from the saved rating only
   factory ScoreExplanation.fromRating(Rating rating,
@@ -130,8 +179,6 @@ class ScoreExplanation {
       PenaltyKey.frequency: config.frequencyCap,
       PenaltyKey.duration: config.durationCap,
       PenaltyKey.magnitude: config.magnitudeCap,
-      PenaltyKey.harshEvents: config.harshCap,
-      PenaltyKey.highRiskZone: config.highRiskCap,
     };
     final items = PenaltyKey.all
         .map((k) => ExplanationItem(
@@ -153,6 +200,12 @@ class ScoreExplanation {
       ],
       isProvisional: rating.isProvisional,
       tripsCounted: rating.tripsCounted,
+      stats: [
+        GlanceStat('${rating.violationsLast30Days}', 'speeding', '30 days'),
+        GlanceStat('${rating.tripsCounted}',
+            rating.tripsCounted == 1 ? 'ride' : 'rides', '${config.windowDays} days'),
+      ],
+      rules: _rules(config),
     );
   }
 
@@ -162,24 +215,30 @@ class ScoreExplanation {
     required List<String> highlights,
     required bool isProvisional,
     required int tripsCounted,
+    List<GlanceStat> stats = const [],
+    List<String> rules = const [],
   }) {
     items.sort((a, b) => b.points.compareTo(a.points));
     final band = ScoreBand.of(score);
     final top = items.where((i) => i.points >= 0.5).toList();
 
+    const reason = {
+      PenaltyKey.frequency: 'speeding often',
+      PenaltyKey.duration: 'speeding for long',
+      PenaltyKey.magnitude: 'going very fast',
+    };
     String summary;
     if (top.isEmpty) {
-      summary = 'No meaningful speeding has been recorded for this bus.';
+      summary = 'No speeding problems recorded.';
     } else if (top.length == 1) {
-      summary = 'Most of the lost points come from '
-          '${top.first.title.toLowerCase()}.';
+      summary = 'Main reason: ${reason[top.first.key] ?? top.first.title}.';
     } else {
-      summary = 'Most of the lost points come from '
-          '${top[0].title.toLowerCase()} and ${top[1].title.toLowerCase()}.';
+      summary = 'Main reasons: ${reason[top[0].key] ?? top[0].title} and '
+          '${reason[top[1].key] ?? top[1].title}.';
     }
     if (isProvisional) {
-      summary = 'Provisional: only $tripsCounted of '
-          '${Rating.minTripsForRating} trips needed so far. $summary';
+      summary = 'Provisional (only $tripsCounted of '
+          '${Rating.minTripsForRating} rides). $summary';
     }
 
     return ScoreExplanation(
@@ -189,8 +248,19 @@ class ScoreExplanation {
       highlights: highlights,
       items: items,
       isProvisional: isProvisional,
+      stats: stats,
+      rules: rules,
     );
   }
+}
+
+/// one big number tile, e.g. "10" / "rides" / "45 days"
+class GlanceStat {
+  const GlanceStat(this.value, this.label, this.period);
+
+  final String value;
+  final String label;
+  final String period;
 }
 
 /// same colours as bus profile: green / amber / red
