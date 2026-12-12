@@ -8,6 +8,8 @@ import '../../core/services/firestore_service.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../rating/score_explanation_screen.dart'; // Naqqib import for the score explanation screen
+import '../rating/speed_severity.dart'; // naqqib: violation labels
+import '../rating/time_ago.dart'; // naqqib: "2 hours ago"
 import '../speed_alert/active_bus_session_controller.dart';
 import '../speed_alert/open_live_speed_button.dart';
 
@@ -170,11 +172,23 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
                 ],
                 StaggeredEntrance(index: 2, child: _buildDetailsCard()),
                 const SizedBox(height: 22),
-                StaggeredEntrance(
-                  index: 3,
-                  child: _buildViolationsSection(widget.bus.id),
+                // naqqib: only show violations when the bus is rated
+                StreamBuilder<Rating?>(
+                  stream: FirestoreService().streamRating(widget.bus.id),
+                  builder: (context, snap) {
+                    final rating = snap.data;
+                    if (rating == null || rating.tripsCounted == 0) {
+                      return const SizedBox.shrink();
+                    }
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: StaggeredEntrance(
+                        index: 3,
+                        child: _buildViolationsSection(widget.bus.id),
+                      ),
+                    );
+                  },
                 ),
-                const SizedBox(height: 16),
                 StaggeredEntrance(
                   index: 4,
                   child: OpenLiveSpeedButton(bus: widget.bus),
@@ -261,7 +275,8 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
         }
 
         final rating = snapshot.data;
-        if (rating == null) {
+        // no rides yet = not rated
+        if (rating == null || rating.tripsCounted == 0) {
           return _statusCard(
             child: const Row(
               children: [
@@ -269,7 +284,7 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
                 SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    'No safety rating available for this bus yet.',
+                    'Not rated yet. No passenger has recorded a trip on this bus with BusSejiwa.',
                     style: TextStyle(color: Color(0xFF0B2E26)),
                   ),
                 ),
@@ -431,7 +446,9 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
           );
         }
 
-        final violations = snapshot.data ?? [];
+        // newest on top
+        final violations = [...(snapshot.data ?? <Violation>[])]
+          ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -464,66 +481,103 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
                 ),
               )
             else
-              ...violations.map(
-                (v) => Container(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF0B2E26).withValues(alpha: 0.05),
-                        blurRadius: 10,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 42,
-                        height: 42,
-                        decoration: BoxDecoration(
-                          color: Colors.red.shade50,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Icon(
-                          Icons.warning_amber_rounded,
-                          color: Colors.red.shade600,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${v.speedKmh.toStringAsFixed(0)} km/h (limit ${v.limitKmh.toStringAsFixed(0)} km/h)',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 14,
-                                color: Color(0xFF0B2E26),
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              '${v.roadName ?? 'Unknown road'} • ${v.severity.name}',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: Colors.grey.shade600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+              ...violations.map((v) => _violationTile(v)),
           ],
         );
       },
+    );
+  }
+
+  /// one violation card: speed, label, road, time ago
+  Widget _violationTile(Violation v) {
+    final severity = SpeedSeverity.of(v.speedKmh, limitKmh: v.limitKmh);
+    final color = SpeedSeverity.color(severity);
+    final limit = SpeedSeverity.limitShown(v.limitKmh);
+    final road = (v.roadName ?? '').trim();
+    final hasRoad = road.isNotEmpty && road.toLowerCase() != 'unknown road';
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0B2E26).withValues(alpha: 0.05),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(Icons.speed_rounded, color: color),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${v.speedKmh.toStringAsFixed(0)} km/h (limit ${limit.toStringAsFixed(0)} km/h)',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                    color: Color(0xFF0B2E26),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: color.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        SpeedSeverity.label(severity),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: color,
+                        ),
+                      ),
+                    ),
+                    if (hasRoad) ...[
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          road,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            timeAgo(v.timestamp),
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: Colors.grey.shade600,
+            ),
+          ),
+        ],
+      ),
     );
   }
 

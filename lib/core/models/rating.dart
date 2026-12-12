@@ -35,7 +35,7 @@ class Rating {
   final double score;
 
   /// Penalty points per input, used for "Score Explanation", e.g.
-  /// {frequency: 8.5, duration: 3.0, magnitude: 6.2, harshEvents: 1.0, highRiskZone: 4.0}
+  /// {frequency: 8.5, duration: 3.0, magnitude: 6.2} (speed only)
   final Map<String, double> penalties;
 
   final int tripsCounted;
@@ -45,6 +45,12 @@ class Rating {
   final List<RatingPoint> trend;
   final DateTime updatedAt;
 
+  /// harsh braking in last 24 h, not used for score
+  final int harshEventsRecent;
+
+  /// true = 5+ harsh events in 24 h, admin should check
+  final bool harshFlagged;
+
   const Rating({
     required this.busId,
     required this.score,
@@ -53,6 +59,8 @@ class Rating {
     this.violationsLast30Days = 0,
     this.trend = const [],
     required this.updatedAt,
+    this.harshEventsRecent = 0,
+    this.harshFlagged = false,
   });
 
   /// True until the bus has enough trips for a meaningful rating.
@@ -69,6 +77,8 @@ class Rating {
             .map((e) => RatingPoint.fromMap(Map<String, dynamic>.from(e as Map)))
             .toList(),
         updatedAt: (map['updatedAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+        harshEventsRecent: (map['harshEventsRecent'] as num?)?.toInt() ?? 0,
+        harshFlagged: map['harshFlagged'] as bool? ?? false,
       );
 
   factory Rating.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) =>
@@ -81,5 +91,7 @@ class Rating {
         'violationsLast30Days': violationsLast30Days,
         'trend': trend.map((p) => p.toMap()).toList(),
         'updatedAt': Timestamp.fromDate(updatedAt),
+        'harshEventsRecent': harshEventsRecent,
+        'harshFlagged': harshFlagged,
       };
 }

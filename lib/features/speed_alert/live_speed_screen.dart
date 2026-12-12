@@ -18,6 +18,7 @@ import 'demo_road_route_simulator.dart';
 import 'destination_resolver.dart';
 import 'gps_speed_filter.dart';
 import 'local_zone_repository.dart';
+import '../rating/rating_service.dart';
 import 'overpass_service.dart';
 import 'speed_alert_repository.dart';
 import 'speed_compliance_tracker.dart';
@@ -166,7 +167,11 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
         maxSpeedKmh: _complianceTracker.maxSpeedKmh,
         violationCount: _complianceTracker.violationCount,
         harshEventCount: _complianceTracker.harshEventCount,
-      );
+      ).then((_) {
+        // trip saved, update the bus rating (naqqib)
+        final busId = _activeBusId;
+        if (busId != null) RatingService().refreshRating(busId);
+      });
     }
     _feedbackService.stop();
     super.dispose();
@@ -795,6 +800,7 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
       severity: episode.severity,
       roadName: episode.roadName,
       highRiskZone: episode.highRiskZone,
+      roadClass: episode.roadClass,
     );
 
     await _repository.logViolation(violation);

@@ -10,6 +10,7 @@ void main() {
 
   group('SpeedLimitResolver - Bus Classifications', () {
     final resolver = SpeedLimitResolver(
+      policy: LimitPolicy.advanced,
       zoneRepository: LocalZoneRepository(initialZones: const []),
     );
 
@@ -79,6 +80,7 @@ void main() {
 
     test('prioritizes maxspeed:bus over posted maxspeed', () {
       final resolver = SpeedLimitResolver(
+        policy: LimitPolicy.advanced,
         zoneRepository: LocalZoneRepository(initialZones: const []),
       );
       final road = RoadData(
@@ -105,6 +107,7 @@ void main() {
   group('SpeedLimitResolver - Mitigating OSM Gaps', () {
     test('infers urban cap when maxspeed is missing using landuse/crossings/GTFS stops', () {
       final resolver = SpeedLimitResolver(
+        policy: LimitPolicy.advanced,
         zoneRepository: LocalZoneRepository(initialZones: const []),
       );
       final road = RoadData(
@@ -155,7 +158,7 @@ void main() {
     });
 
     test('enforces school peak 30 km/h and off-peak 50 km/h from local & OSM POIs', () {
-      final resolver = SpeedLimitResolver();
+      final resolver = SpeedLimitResolver(policy: LimitPolicy.advanced);
       final peak = resolver.resolve(
         busType: BusType.express,
         lat: 5.4024,
@@ -175,8 +178,9 @@ void main() {
       expect(offPeak.effectiveLimitKmh, 50);
     });
 
+
     test('enforces always-on 40 km/h hospital zone and always-on school caution mode', () {
-      final resolver = SpeedLimitResolver();
+      final resolver = SpeedLimitResolver(policy: LimitPolicy.advanced);
       final res = resolver.resolve(
         busType: BusType.express,
         lat: 3.1715,
@@ -189,6 +193,7 @@ void main() {
       expect(res.reason, contains('40 km/h'));
 
       final cautionResolver = SpeedLimitResolver(
+        policy: LimitPolicy.advanced,
         zoneRepository: LocalZoneRepository(initialZones: const []),
         alwaysOnSchoolCaution: true,
       );
@@ -222,6 +227,7 @@ void main() {
 
     test('supports source:maxspeed and nearbyUrbanWaysCount step-down on trunk/primary', () {
       final resolver = SpeedLimitResolver(
+        policy: LimitPolicy.advanced,
         zoneRepository: LocalZoneRepository(initialZones: const []),
       );
       final urbanTrunk = RoadData(
@@ -263,6 +269,7 @@ void main() {
 
     test('retains context via hysteresis up to 60s/500m then drops to conservative fallback (60/50)', () {
       final resolver = SpeedLimitResolver(
+        policy: LimitPolicy.advanced,
         zoneRepository: LocalZoneRepository(initialZones: const []),
       );
       final recentRoad = RoadData(
@@ -317,6 +324,7 @@ void main() {
 
     test('applies sharp curve and traffic calming safety penalties', () {
       final resolver = SpeedLimitResolver(
+        policy: LimitPolicy.advanced,
         zoneRepository: LocalZoneRepository(initialZones: const []),
       );
       final curvyRoad = RoadData(
@@ -336,6 +344,87 @@ void main() {
       );
       expect(res.effectiveLimitKmh, 70);
       expect(res.isHighRiskZone, isTrue);
+    });
+  });
+
+  group('SpeedLimitResolver simple table (default, agreed by the team)', () {
+    final resolver = SpeedLimitResolver(
+      zoneRepository: LocalZoneRepository(initialZones: const []),
+    );
+    RoadData road(String highway, {double? maxspeed, bool curve = false}) => RoadData(
+          name: 'Test Road',
+          highway: highway,
+          maxspeedKmh: maxspeed,
+          hasSharpCurve: curve,
+          inUrbanLanduse: true,
+          nearbyCrossingCount: 5,
+          fetchedAt: mondayMorningPeak,
+          queryLat: 5.35,
+          queryLng: 100.3,
+        );
+    double limitOn(RoadData r, {BusType type = BusType.stage}) => resolver
+        .resolve(busType: type, lat: 5.35, lng: 100.3, roadData: r, now: mondayMorningPeak)
+        .effectiveLimitKmh;
+
+    test('is the default policy', () {
+      expect(SpeedLimitResolver().policy, LimitPolicy.simpleTable);
+    });
+
+    test('one limit per road type, same for every bus type', () {
+      for (final type in BusType.values) {
+        expect(limitOn(road('motorway'), type: type), 90);
+        expect(limitOn(road('trunk'), type: type), 80);
+        expect(limitOn(road('primary'), type: type), 80);
+        expect(limitOn(road('secondary'), type: type), 80);
+        expect(limitOn(road('tertiary'), type: type), 60);
+        expect(limitOn(road('unclassified'), type: type), 60);
+        expect(limitOn(road('primary_link'), type: type), 80);
+        expect(limitOn(road('residential'), type: type), 50);
+        expect(limitOn(road('living_street'), type: type), 30);
+        expect(limitOn(road('service'), type: type), 30);
+      }
+    });
+
+    test('lower road sign wins, higher sign never goes above the table / 90', () {
+      expect(limitOn(road('primary', maxspeed: 70)), 70);
+      expect(limitOn(road('motorway', maxspeed: 110)), 90);
+      expect(limitOn(road('trunk', maxspeed: 90)), 80);
+    });
+
+    test('no urban guess and no curve reduction (urban tags + curve ignored)', () {
+      expect(limitOn(road('primary', curve: true)), 80);
+    });
+
+    test('no road found uses 60', () {
+      final res = resolver.resolve(
+        busType: BusType.express,
+        lat: 5.35,
+        lng: 100.3,
+        now: mondayMorningPeak,
+      );
+      expect(res.effectiveLimitKmh, 60);
+    });
+
+    test('school / hospital zones are not used', () {
+      final res = SpeedLimitResolver().resolve(
+        busType: BusType.express,
+        lat: 5.4024,
+        lng: 100.3046,
+        roadData: road('primary'),
+        now: mondayMorningPeak,
+      );
+      expect(res.source, isNot(LimitSource.sensitiveZone));
+    });
+
+    test('road class is passed on for the rating', () {
+      final res = resolver.resolve(
+        busType: BusType.stage,
+        lat: 5.35,
+        lng: 100.3,
+        roadData: road('trunk_link'),
+        now: mondayMorningPeak,
+      );
+      expect(res.roadClass, 'trunk');
     });
   });
 }

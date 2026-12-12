@@ -18,6 +18,9 @@ class CompletedViolationEpisode {
   final String roadName;
   final bool highRiskZone;
 
+  /// road type, rating needs it for the grace time
+  final String? roadClass;
+
   const CompletedViolationEpisode({
     required this.timestamp,
     required this.lat,
@@ -28,6 +31,7 @@ class CompletedViolationEpisode {
     required this.severity,
     required this.roadName,
     required this.highRiskZone,
+    this.roadClass,
   });
 }
 
@@ -82,6 +86,7 @@ class SpeedComplianceTracker {
   double _epPeakLat = 0;
   double _epPeakLng = 0;
   String _epRoadName = 'Unknown Road';
+  String? _epRoadClass;
   bool _epHighRisk = false;
   Severity? _epMaxAlertedSeverity;
   int _epSampleCount = 0;
@@ -100,12 +105,13 @@ class SpeedComplianceTracker {
   int get violationCount => _violationCount;
   int get harshEventCount => _harshEventCount;
 
-  /// Severity thresholds combining absolute excess (km/h) and percentage over limit.
+  /// over limit = warning, 20%+ = danger, 50%+ = critical
+  /// (same as the rating)
   static Severity severityFor(double speedKmh, double limitKmh) {
     final excess = speedKmh - limitKmh;
     final excessPct = limitKmh > 0 ? excess / limitKmh * 100.0 : 0.0;
-    if (excess > 20 || excessPct >= 30) return Severity.critical;
-    if (excess > 10 || excessPct >= 15) return Severity.danger;
+    if (excessPct >= 50) return Severity.critical;
+    if (excessPct >= 20) return Severity.danger;
     return Severity.warning;
   }
 
@@ -187,6 +193,7 @@ class SpeedComplianceTracker {
         _epPeakLat = lat;
         _epPeakLng = lng;
         _epRoadName = resolvedLimit.roadName;
+        _epRoadClass = resolvedLimit.roadClass;
       }
       if (resolvedLimit.isHighRiskZone) {
         _epHighRisk = true;
@@ -259,6 +266,7 @@ class SpeedComplianceTracker {
         severity: severityFor(_epPeakSpeed, _epLimitAtPeak),
         roadName: _epRoadName,
         highRiskZone: _epHighRisk,
+        roadClass: _epRoadClass,
       );
     }
 
@@ -274,6 +282,7 @@ class SpeedComplianceTracker {
     _epPeakLat = 0;
     _epPeakLng = 0;
     _epRoadName = 'Unknown Road';
+    _epRoadClass = null;
     _epHighRisk = false;
     _epMaxAlertedSeverity = null;
     _epSampleCount = 0;

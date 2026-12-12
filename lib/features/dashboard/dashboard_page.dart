@@ -143,6 +143,22 @@ class _SummaryHeader extends StatelessWidget {
               icon: Icons.warning_amber_rounded,
             ),
           ),
+          // naqqib: harsh braking flags
+          StreamBuilder<List<Rating>>(
+            stream: service.streamHarshFlaggedRatings(),
+            builder: (context, s) => InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: (s.data?.isNotEmpty ?? false)
+                  ? () => _showHarshFlags(context, s.data!)
+                  : null,
+              child: _StatCard(
+                label: 'Harsh braking flags',
+                value: s.hasData ? '${s.data!.length}' : '…',
+                icon: Icons.flag_outlined,
+                highlight: s.data?.isNotEmpty ?? false,
+              ),
+            ),
+          ),
           FutureBuilder<double?>(
             future: service.averageFleetScore(),
             builder: (_, s) => _StatCard(
@@ -159,15 +175,66 @@ class _SummaryHeader extends StatelessWidget {
   }
 }
 
+/// list of flagged buses (no points taken, just a warning)
+void _showHarshFlags(BuildContext context, List<Rating> flagged) {
+  final db = FirestoreService();
+  showModalBottomSheet<void>(
+    context: context,
+    builder: (_) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
+            child: Text(
+              'Harsh braking flags',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text(
+              '5 or more harsh braking / acceleration events within 24 hours. '
+              'Not counted in the score (phone GPS can be wrong), please check.',
+            ),
+          ),
+          Flexible(
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (final r in flagged)
+                  FutureBuilder<Bus?>(
+                    future: db.getBusById(r.busId),
+                    builder: (_, b) => ListTile(
+                      leading: const Icon(Icons.flag, color: Colors.orange),
+                      title: Text(b.data?.plateNumber ?? r.busId),
+                      subtitle: Text(b.data?.operatorName ?? ''),
+                      trailing: Text('${r.harshEventsRecent} in 24 h'),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 class _StatCard extends StatelessWidget {
   const _StatCard({
     required this.label,
     required this.value,
     required this.icon,
+    this.highlight = false,
   });
   final String label;
   final String value;
   final IconData icon;
+
+  /// orange icon if admin needs to check
+  final bool highlight;
 
   @override
   Widget build(BuildContext context) {
@@ -178,7 +245,7 @@ class _StatCard extends StatelessWidget {
           padding: const EdgeInsets.all(16),
           child: Row(
             children: [
-              Icon(icon, size: 28),
+              Icon(icon, size: 28, color: highlight ? Colors.orange : null),
               const SizedBox(width: 12),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,

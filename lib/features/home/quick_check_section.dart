@@ -165,7 +165,10 @@ class _LiveBusCard extends StatelessWidget {
     return StreamBuilder<Rating?>(
       stream: firestore.streamRating(bus.id),
       builder: (context, ratingSnap) {
-        final score = ratingSnap.data?.score;
+        // no rides yet = not rated (naqqib)
+        final rating = ratingSnap.data;
+        final score =
+            (rating == null || rating.tripsCounted == 0) ? null : rating.score;
         final _RiskStyle risk = _RiskStyle.fromScore(score);
 
         return Material(
@@ -406,7 +409,7 @@ class _RiskStyle {
         accent: Color(0xFF94A3B8),
         bg: Color(0xFFF1F5F9),
         text: Color(0xFF475569),
-        label: 'Unrated',
+        label: 'Not rated yet',
       );
     }
     if (score >= 80) {
