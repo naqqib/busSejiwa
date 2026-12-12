@@ -10,9 +10,8 @@ import GtfsRealtimeBindings from "gtfs-realtime-bindings";
 const serviceAccount = process.env.FIREBASE_SERVICE_ACCOUNT
   ? JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)
   : JSON.parse(
-      fs.readFileSync(new URL("./serviceAccountKey.json", import.meta.url), "utf8")
-    );
-
+    fs.readFileSync(new URL("./serviceAccountKey.json", import.meta.url), "utf8")
+  );
 
 initializeApp({ credential: cert(serviceAccount) });
 const db = getFirestore();
@@ -24,6 +23,7 @@ const FEEDS = [
     operatorName: "Rapid Penang",
     fullOperatorName: "Rapid Penang (Prasarana)",
     region: "Penang",
+    serviceType: "stage",
     model: "Scania / Volvo City Bus",
     limit: 25,
     staticUrl:
@@ -37,6 +37,7 @@ const FEEDS = [
     operatorName: "Rapid KL",
     fullOperatorName: "Rapid KL (Prasarana)",
     region: "Kuala Lumpur & Selangor",
+    serviceType: "stage",
     model: "Scania / MAN City Bus",
     limit: 20,
     staticUrl:
@@ -50,6 +51,7 @@ const FEEDS = [
     operatorName: "BAS.MY Johor Bahru",
     fullOperatorName: "BAS.MY Johor Bahru (APAD)",
     region: "Johor",
+    serviceType: "stage",
     model: "BAS.MY Stage Bus",
     limit: 15,
     staticUrl: "https://api.data.gov.my/gtfs-static/mybas-johor",
@@ -77,6 +79,24 @@ function formatPlate(raw) {
   const clean = raw.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
   const match = clean.match(/^([A-Z]+)(\d+[A-Z]*)$/);
   return match ? `${match[1]} ${match[2]}` : clean;
+}
+
+/**
+ * Proposal Section 5.2 rule-based speed alert thresholds:
+ * - Stage (City) buses: warning >= 75, danger >= 85, critical >= 95 km/h
+ * - Express / Charter highway buses: warning >= 90, danger >= 100, critical >= 110 km/h
+ */
+function computeAlertSeverity(speedKmh, serviceType = "stage") {
+  if (speedKmh == null) return "normal";
+  const isHighway = serviceType === "express" || serviceType === "charter";
+  const warn = isHighway ? 90 : 75;
+  const danger = isHighway ? 100 : 85;
+  const critical = isHighway ? 110 : 95;
+
+  if (speedKmh >= critical) return "critical";
+  if (speedKmh >= danger) return "danger";
+  if (speedKmh >= warn) return "warning";
+  return "normal";
 }
 
 async function loadRouteMap(staticUrl) {
@@ -214,6 +234,7 @@ async function syncFeed(cfg) {
     {
       name: cfg.fullOperatorName,
       region: cfg.region,
+      serviceType: cfg.serviceType,
       source: "data.gov.my",
       updatedAt: FieldValue.serverTimestamp(),
     },
@@ -240,6 +261,7 @@ async function syncFeed(cfg) {
 
     const lat = v.position?.latitude ?? null;
     const lng = v.position?.longitude ?? null;
+
     // data.gov.my bus feeds already report speed in km/h (not m/s).
     // Filter out negative values or raw GPS spikes above 110 km/h.
     const rawSpeed = v.position?.speed;
@@ -250,31 +272,45 @@ async function syncFeed(cfg) {
           ? 0
           : null;
 
-
-    batch.set(
-      db.collection("buses").doc(busId),
-      {
-        plateNumber,
-        plateKey,
-        operatorId: cfg.operatorId,
-        operatorName: cfg.operatorName,
-        route: routeLabel,
-        model: cfg.model,
-        busType: "stage",
-        lastLat: lat,
-        lastLng: lng,
-        lastSpeedKmh: speedKmh,
-        lastSeenAt: FieldValue.serverTimestamp(),
-      },
-      { merge: true }
-    );
+    const alertSeverity = computeAlertSeverity(speedKmh, cfg.serviceType);
 
     const ratingRef = db.collection("ratings").doc(busId);
     const existingRating = await ratingRef.get();
-    if (!existingRating.exists || existingRating.data()?.score === 85.0) {
+    const shouldInitRating =
+      !existingRating.exists || existingRating.data()?.score === 85.0;
+
+    // Proposal-aligned bus document (backwards-compatible with Flutter Bus model)
+    const busPayload = {
+      plateNumber,
+      plateKey,
+      operatorId: cfg.operatorId,
+      operatorName: cfg.operatorName,
+      route: routeLabel,
+      model: cfg.model,
+      busType: cfg.serviceType,          // Existing Flutter field
+      serviceType: cfg.serviceType,      // Proposal Section 1.1 APAD category
+      permitStatus: "Active",            // Simulated per Proposal Section 5.4
+      inspectionStatus: "Passed",        // Simulated per Proposal Section 5.4
+      isComplianceSimulated: true,
+      dataSource: "data.gov.my",
+      lastLat: lat,
+      lastLng: lng,
+      lastSpeedKmh: speedKmh,
+      alertSeverity,                     // Proposal Section 5.2 threshold
+      lastSeenAt: FieldValue.serverTimestamp(),
+    };
+
+    // Only initialize rating summary fields for new buses so Rating Engine scores stay intact
+    if (shouldInitRating) {
+      busPayload.safetyScore = 100.0;
+      busPayload.ratingTrend = "stable";
+      busPayload.violationSummary = "No speeding events logged in the last 30 days";
+
       batch.set(ratingRef, {
         busId,
         score: 100.0,
+        ratingTrend: "stable",
+        violationSummary: "No speeding events logged in the last 30 days",
         tripsCounted: 0,
         isProvisional: true,
         violationsLast30Days: 0,
@@ -282,8 +318,11 @@ async function syncFeed(cfg) {
       });
     }
 
+    batch.set(db.collection("buses").doc(busId), busPayload, { merge: true });
 
-    console.log(`  [${cfg.prefix.toUpperCase()}] ${plateNumber.padEnd(10)} | ${routeLabel}`);
+    console.log(
+      `  [${cfg.prefix.toUpperCase()}] ${plateNumber.padEnd(10)} | ${String(speedKmh ?? "-").padStart(4)} km/h (${alertSeverity}) | ${routeLabel}`
+    );
     count++;
   }
 
@@ -291,6 +330,117 @@ async function syncFeed(cfg) {
   console.log(`Synced ${count} live ${cfg.operatorName} buses.`);
   return count;
 }
+
+async function seedExpressDemoBuses() {
+  const batch = db.batch();
+
+  const demoBuses = [
+    {
+      id: "demo_bus_01",
+      plateNumber: "WXY 1234",
+      plateKey: "WXY1234",
+      operatorId: "op_transnasional",
+      operatorName: "Konsortium Bas Ekspres",
+      route: "Penang Sentral → TBS Kuala Lumpur (PLUS Highway)",
+      model: "Scania K410IB",
+      busType: "express",
+      serviceType: "express",
+      permitStatus: "Active",
+      inspectionStatus: "Passed",
+      isComplianceSimulated: true,
+      dataSource: "seeded_demo",
+      lastSpeedKmh: 84.0,
+      alertSeverity: "normal",
+      rating: {
+        score: 88.5,
+        tripsCounted: 24,
+        isProvisional: false,
+        ratingTrend: "improving",
+        violationsLast30Days: 1,
+        violationSummary: "1 minor speeding event logged in the last 30 days",
+      },
+    },
+    {
+      id: "demo_bus_02",
+      plateNumber: "PNQ 5678",
+      plateKey: "PNQ5678",
+      operatorId: "op_usm_charter",
+      operatorName: "Utara Liner Express",
+      route: "Jertih → Tanjung Malim (East-West Highway)",
+      model: "Volvo B11R",
+      busType: "charter",
+      serviceType: "charter",
+      permitStatus: "Active",
+      inspectionStatus: "Passed",
+      isComplianceSimulated: true,
+      dataSource: "seeded_demo",
+      lastSpeedKmh: 96.0,
+      alertSeverity: "warning",
+      rating: {
+        score: 68.0,
+        tripsCounted: 12,
+        isProvisional: false,
+        ratingTrend: "declining",
+        violationsLast30Days: 4,
+        violationSummary: "4 speeding events logged in the last 30 days",
+      },
+    },
+    {
+      id: "demo_bus_03",
+      plateNumber: "JDT 9012",
+      plateKey: "JDT9012",
+      operatorId: "op_causeway_link",
+      operatorName: "Selatan Trans",
+      route: "TBS Kuala Lumpur → Larkin Sentral (PLUS Highway)",
+      model: "Hino RM2P",
+      busType: "express",
+      serviceType: "express",
+      permitStatus: "Active",
+      inspectionStatus: "Passed",
+      isComplianceSimulated: true,
+      dataSource: "seeded_demo",
+      lastSpeedKmh: 112.0,
+      alertSeverity: "critical",
+      rating: {
+        score: 45.5,
+        tripsCounted: 3,
+        isProvisional: true,
+        ratingTrend: "declining",
+        violationsLast30Days: 9,
+        violationSummary: "9 speeding events logged in the last 30 days",
+      },
+    },
+  ];
+
+  for (const b of demoBuses) {
+    const { id, rating, ...busData } = b;
+    batch.set(
+      db.collection("buses").doc(id),
+      {
+        ...busData,
+        safetyScore: rating.score,
+        ratingTrend: rating.ratingTrend,
+        violationSummary: rating.violationSummary,
+        lastSeenAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    batch.set(
+      db.collection("ratings").doc(id),
+      {
+        busId: id,
+        ...rating,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+  }
+
+  await batch.commit();
+  console.log("Seeded 3 Express/Charter demo buses (WXY 1234, PNQ 5678, JDT 9012).");
+}
+
 
 let total = 0;
 for (const cfg of FEEDS) {
@@ -301,4 +451,8 @@ for (const cfg of FEEDS) {
   }
 }
 
+await seedExpressDemoBuses();
+
+
 console.log(`\nDone! Total real Malaysian buses synced: ${total}`);
+
