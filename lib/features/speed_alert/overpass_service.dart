@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:http/http.dart' as http;
 
+import 'road_match_hmm.dart';
 import 'speed_limit_resolver.dart';
 import 'speed_zone.dart';
 
@@ -28,6 +29,9 @@ class OverpassService {
   DateTime? _backoffUntil;
   int _endpointIndex = 0;
 
+  /// remembers the road path between lookups (hmm map matching)
+  final RoadMatchHmm _hmm = RoadMatchHmm();
+
   OverpassService({
     http.Client? client,
     DateTime Function()? clock,
@@ -39,7 +43,11 @@ class OverpassService {
     _cache.clear();
     _lastRequestAt = null;
     _backoffUntil = null;
+    _hmm.reset();
   }
+
+  /// call when a new trip starts so the old road path is forgotten
+  void resetMatching() => _hmm.reset();
 
   /// Fetches road and nearby POI context around ([lat], [lon]).
   ///
@@ -155,6 +163,7 @@ class OverpassService {
             lon,
             headingDeg: headingDeg,
             now: _clock(),
+            hmm: _hmm,
           );
           if (parsed != null) {
             _cache.add(parsed);
@@ -191,17 +200,20 @@ way(around:$roadRadiusMeters,$lat,$lon)["highway"~"^(motorway|trunk|primary|seco
   way(around:150,$lat,$lon)["landuse"~"^(residential|commercial|retail)\$"];
   way(around:150,$lat,$lon)["highway"~"^(residential|service|living_street)\$"];
 )->.context;
-.roads out tags geom;
+.roads out body geom;
 .context out tags center;
 ''';
 
   /// Parses raw Overpass JSON into the best-matching [RoadData] and POIs.
+  /// pass [hmm] to pick the road using the path so far (hmm map matching),
+  /// without it the closest road is picked like before.
   static RoadData? parseOverpassResponse(
     Map<String, dynamic> data,
     double lat,
     double lon, {
     double? headingDeg,
     DateTime? now,
+    RoadMatchHmm? hmm,
   }) {
     final rawElements = data['elements'];
     if (rawElements is! List || rawElements.isEmpty) return null;
@@ -266,6 +278,8 @@ way(around:$roadRadiusMeters,$lat,$lon)["highway"~"^(motorway|trunk|primary|seco
     var bestScore = double.infinity;
     var bestIsForward = true;
     List<_Point> bestGeometry = const [];
+    final candidates = <RoadCandidate>[];
+    final matches = <({Map<String, dynamic> road, bool isForward, List<_Point> geometry})>[];
 
     for (final road in roads) {
       final tags = road['tags'] as Map<String, dynamic>;
@@ -285,11 +299,30 @@ way(around:$roadRadiusMeters,$lat,$lon)["highway"~"^(motorway|trunk|primary|seco
         isService: highway == 'service',
       );
 
+      candidates.add(RoadCandidate(
+        wayId: (road['id'] as num?)?.toInt() ?? -(candidates.length + 1),
+        fitScore: match.score,
+        nodes: {
+          for (final n in (road['nodes'] as List?) ?? const []) (n as num).toInt(),
+        },
+      ));
+      matches.add((road: road, isForward: match.isForward, geometry: geometry));
+
       if (match.score < bestScore) {
         bestScore = match.score;
         bestRoad = road;
         bestIsForward = match.isForward;
         bestGeometry = geometry;
+      }
+    }
+
+    // hmm: use the road path so far instead of only the closest road
+    if (hmm != null && candidates.isNotEmpty) {
+      final i = hmm.pick(candidates);
+      if (i >= 0) {
+        bestRoad = matches[i].road;
+        bestIsForward = matches[i].isForward;
+        bestGeometry = matches[i].geometry;
       }
     }
 

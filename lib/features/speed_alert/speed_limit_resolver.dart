@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import '../../core/models/bus.dart';
 import 'local_zone_repository.dart';
+import 'speed_limit_overrides.dart';
 import 'speed_zone.dart';
 
 /// simpleTable (default): one limit per road type for all buses
@@ -343,6 +344,13 @@ class SpeedLimitResolver {
       source = LimitSource.urbanHeuristic;
     }
 
+    // our own fixes for known roads (speed_limit_overrides.dart)
+    final override = SpeedLimitOverrides.limitFor(effectiveRoad?.name);
+    if (override != null) {
+      roadLimit = math.min(override, 90.0);
+      source = LimitSource.manualOverride;
+    }
+
     // Merge offline geofences and OSM POIs into strictest sensitive zone cap.
     // school / hospital zones, advanced only
     final osmZones = effectiveRoad?.nearbyPois.map((p) => p.toSpeedZone(
@@ -360,7 +368,8 @@ class SpeedLimitResolver {
         : null;
     final zoneCap = strictestZone?.effectiveLimitAt(currentTime);
 
-    var effectiveLimit = math.min(roadLimit, busClassCap);
+    var effectiveLimit =
+        override != null ? roadLimit : math.min(roadLimit, busClassCap);
     String? activeZoneLabel;
     if (zoneCap != null && zoneCap <= effectiveLimit) {
       effectiveLimit = zoneCap;

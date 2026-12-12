@@ -246,6 +246,7 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
       });
       _complianceTracker.reset();
       _gpsFilter.reset();
+      _overpassService.resetMatching(); // new trip, forget old road path
       _isOverspeedAlertActive = false;
       _recomputeResolvedLimit(bus.busType);
       unawaited(_loadDestinationForBus(bus));
