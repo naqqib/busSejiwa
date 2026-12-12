@@ -1,12 +1,10 @@
 import 'package:material_ui/material_ui.dart';
-
-import '../../core/models/models.dart';
-import '../../core/utils/app_transitions.dart';
-
-import '../../core/services/firestore_service.dart';
-
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../../core/models/models.dart';
+import '../../core/services/firestore_service.dart';
+import '../../core/utils/app_transitions.dart';
+import '../../core/widgets/liquid_glass.dart';
 import '../rating/score_explanation_screen.dart'; // Naqqib import for the score explanation screen
 import '../rating/speed_severity.dart'; // naqqib: violation labels
 import '../rating/time_ago.dart'; // naqqib: "2 hours ago"
@@ -48,154 +46,211 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF4FBF8),
-      body: Column(
-        children: [
-          // 1. Dark Emerald Safety Header
-          Container(
-            width: double.infinity,
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Color(0xFF1F6E5C), Color(0xFF0B2E26)],
-              ),
-              borderRadius: BorderRadius.vertical(bottom: Radius.circular(28)),
-            ),
-            child: SafeArea(
+      backgroundColor: const Color(0xFFEAF7F2),
+      body: LiquidGlassBackground(
+        child: Column(
+          children: [
+            // 1. Light Liquid Glass Top Bar (matches HomeScreen & PlateLookupScreen)
+            SafeArea(
               bottom: false,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(8, 4, 24, 24),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+                child: Row(
                   children: [
-                    Row(
-                      children: [
-                        IconButton(
-                          icon: const Icon(
-                            Icons.arrow_back,
-                            color: Colors.white,
-                          ),
-                          onPressed: () => Navigator.pop(context),
+                    LiquidGlassContainer(
+                      borderRadius: 14,
+                      blurSigma: 14,
+                      padding: EdgeInsets.zero,
+                      child: IconButton(
+                        icon: const Icon(
+                          Icons.arrow_back_rounded,
+                          color: EmeraldPalette.deep,
                         ),
-                        const Spacer(),
-                        IconButton(
-                          tooltip: 'Show Bus QR',
-                          icon: const Icon(
-                            Icons.qr_code_2_rounded,
-                            color: Colors.white,
-                          ),
-                          onPressed: () => _showBusQrModal(context),
-                        ),
-                      ],
+                        onPressed: () => Navigator.pop(context),
+                      ),
                     ),
-
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // Stylized Malaysian Plate Badge
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 6,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              widget.bus.plateNumber,
-                              style: const TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.w900,
-                                letterSpacing: 1.2,
-                                color: Color(0xFF0B2E26),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            widget.bus.operatorName,
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Row(
-                            children: [
-                              const Icon(
-                                Icons.route_rounded,
-                                size: 15,
-                                color: Color(0xFF6EE7B7),
-                              ),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  widget.bus.route,
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    color: Colors.white70,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Text(
+                        'Bus Profile',
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                          color: EmeraldPalette.deep,
+                          letterSpacing: -0.2,
+                        ),
+                      ),
+                    ),
+                    LiquidGlassContainer(
+                      borderRadius: 14,
+                      blurSigma: 14,
+                      padding: EdgeInsets.zero,
+                      child: IconButton(
+                        tooltip: 'Show Bus QR',
+                        icon: const Icon(
+                          Icons.qr_code_2_rounded,
+                          color: EmeraldPalette.deep,
+                        ),
+                        onPressed: () => _showBusQrModal(context),
                       ),
                     ),
                   ],
                 ),
               ),
             ),
-          ),
 
-          // 2. Scrollable Body: Live Rating + Bus Details + Recent Violations
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.all(20),
-              children: [
-                StaggeredEntrance(index: 0, child: _buildRatingSection(widget.bus.id)),
-                const SizedBox(height: 18),
-                if (widget.bus.lastSpeedKmh != null) ...[
+            // 2. Scrollable Body: Plate Hero Card + Live Rating + Telemetry + Details + Violations
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 28),
+                children: [
+                  StaggeredEntrance(
+                    index: 0,
+                    child: _buildPlateHeroCard(),
+                  ),
+                  const SizedBox(height: 16),
                   StaggeredEntrance(
                     index: 1,
-                    child: _LiveTelemetryBanner(
-                      speedKmh: widget.bus.lastSpeedKmh!,
-                      lastSeenAt: widget.bus.lastSeenAt,
+                    child: _buildRatingSection(widget.bus.id),
+                  ),
+                  const SizedBox(height: 18),
+                  if (widget.bus.lastSpeedKmh != null) ...[
+                    StaggeredEntrance(
+                      index: 2,
+                      child: _LiveTelemetryBanner(
+                        speedKmh: widget.bus.lastSpeedKmh!,
+                        lastSeenAt: widget.bus.lastSeenAt,
+                      ),
                     ),
+                    const SizedBox(height: 16),
+                  ],
+                  StaggeredEntrance(index: 3, child: _buildDetailsCard()),
+                  const SizedBox(height: 22),
+
+                  // naqqib: only show violations when the bus is rated
+                  StreamBuilder<Rating?>(
+                    stream: FirestoreService().streamRating(widget.bus.id),
+                    builder: (context, snap) {
+                      final rating = snap.data;
+                      if (rating == null || rating.tripsCounted == 0) {
+                        return const SizedBox.shrink();
+                      }
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 16),
+                        child: StaggeredEntrance(
+                          index: 4,
+                          child: _buildViolationsSection(widget.bus.id),
+                        ),
+                      );
+                    },
+                  ),
+
+                  StaggeredEntrance(
+                    index: 5,
+                    child: OpenLiveSpeedButton(bus: widget.bus),
                   ),
                   const SizedBox(height: 16),
                 ],
-                StaggeredEntrance(index: 2, child: _buildDetailsCard()),
-                const SizedBox(height: 22),
-                // naqqib: only show violations when the bus is rated
-                StreamBuilder<Rating?>(
-                  stream: FirestoreService().streamRating(widget.bus.id),
-                  builder: (context, snap) {
-                    final rating = snap.data;
-                    if (rating == null || rating.tripsCounted == 0) {
-                      return const SizedBox.shrink();
-                    }
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      child: StaggeredEntrance(
-                        index: 3,
-                        child: _buildViolationsSection(widget.bus.id),
-                      ),
-                    );
-                  },
-                ),
-                StaggeredEntrance(
-                  index: 4,
-                  child: OpenLiveSpeedButton(bus: widget.bus),
-                ),
-                const SizedBox(height: 16),
-              ],
+              ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Mint-tinted Liquid Glass hero card matching HomeScreen's Hero Card
+  Widget _buildPlateHeroCard() {
+    return LiquidGlassContainer(
+      borderRadius: 26,
+      blurSigma: 22,
+      tintColor: const Color(0xFFD9F9EC),
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              // Stylized Dark Emerald Malaysian Plate Pill
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: EmeraldPalette.deep,
+                  borderRadius: BorderRadius.circular(10),
+                  boxShadow: [
+                    BoxShadow(
+                      color: EmeraldPalette.deep.withValues(alpha: 0.18),
+                      blurRadius: 10,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Text(
+                  widget.bus.plateNumber,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 1.2,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.78),
+                  borderRadius: BorderRadius.circular(99),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.9),
+                  ),
+                ),
+                child: Text(
+                  widget.bus.busType.name.toUpperCase(),
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: EmeraldPalette.teal,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            widget.bus.operatorName,
+            style: const TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: EmeraldPalette.deep,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              const Icon(
+                Icons.route_rounded,
+                size: 16,
+                color: EmeraldPalette.teal,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  widget.bus.route,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF3E6B60),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -203,19 +258,9 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
   }
 
   Widget _buildDetailsCard() {
-    return Container(
+    return LiquidGlassContainer(
+      borderRadius: 22,
       padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF0B2E26).withValues(alpha: 0.06),
-            blurRadius: 14,
-            offset: const Offset(0, 5),
-          ),
-        ],
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -224,7 +269,7 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
             style: TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.w800,
-              color: Color(0xFF0B2E26),
+              color: EmeraldPalette.deep,
             ),
           ),
           const SizedBox(height: 14),
@@ -233,13 +278,19 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
             label: 'Operator',
             value: widget.bus.operatorName,
           ),
-          const Divider(height: 20),
+          Divider(
+            height: 20,
+            color: EmeraldPalette.teal.withValues(alpha: 0.14),
+          ),
           _InfoRow(
             icon: Icons.alt_route_rounded,
             label: 'Route',
             value: widget.bus.route,
           ),
-          const Divider(height: 20),
+          Divider(
+            height: 20,
+            color: EmeraldPalette.teal.withValues(alpha: 0.14),
+          ),
           _InfoRow(
             icon: Icons.directions_bus_filled_rounded,
             label: 'Model',
@@ -259,7 +310,7 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
             child: const Center(
               child: Padding(
                 padding: EdgeInsets.all(12),
-                child: CircularProgressIndicator(color: Color(0xFF1F6E5C)),
+                child: CircularProgressIndicator(color: EmeraldPalette.teal),
               ),
             ),
           );
@@ -267,9 +318,10 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
 
         if (snapshot.hasError) {
           return _statusCard(
+            tintColor: Colors.red.shade100,
             child: Text(
               'Failed to load rating: ${snapshot.error}',
-              style: TextStyle(color: Colors.red.shade700),
+              style: TextStyle(color: Colors.red.shade800),
             ),
           );
         }
@@ -280,12 +332,12 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
           return _statusCard(
             child: const Row(
               children: [
-                Icon(Icons.info_outline_rounded, color: Color(0xFF1F6E5C)),
+                Icon(Icons.info_outline_rounded, color: EmeraldPalette.teal),
                 SizedBox(width: 12),
                 Expanded(
                   child: Text(
                     'Not rated yet. No passenger has recorded a trip on this bus with BusSejiwa.',
-                    style: TextStyle(color: Color(0xFF0B2E26)),
+                    style: TextStyle(color: EmeraldPalette.deep),
                   ),
                 ),
               ],
@@ -308,7 +360,7 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w800,
-                      color: Color(0xFF0B2E26),
+                      color: EmeraldPalette.deep,
                     ),
                   ),
                   Container(
@@ -317,8 +369,11 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
                       vertical: 4,
                     ),
                     decoration: BoxDecoration(
-                      color: accent.withValues(alpha: 0.14),
+                      color: accent.withValues(alpha: 0.16),
                       borderRadius: BorderRadius.circular(99),
+                      border: Border.all(
+                        color: accent.withValues(alpha: 0.35),
+                      ),
                     ),
                     child: Text(
                       _scoreLabel(rating.score),
@@ -350,7 +405,7 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w600,
-                      color: Colors.grey.shade500,
+                      color: Colors.grey.shade600,
                     ),
                   ),
                 ],
@@ -361,7 +416,7 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
                 child: LinearProgressIndicator(
                   value: progress,
                   minHeight: 8,
-                  backgroundColor: Colors.grey.shade200,
+                  backgroundColor: EmeraldPalette.teal.withValues(alpha: 0.12),
                   valueColor: AlwaysStoppedAnimation<Color>(accent),
                 ),
               ),
@@ -372,7 +427,7 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
                   style: TextStyle(
                     fontSize: 12,
                     fontStyle: FontStyle.italic,
-                    color: Colors.grey.shade600,
+                    color: Colors.grey.shade700,
                   ),
                 ),
               ],
@@ -382,7 +437,7 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
                   Icon(
                     Icons.speed_rounded,
                     size: 16,
-                    color: Colors.grey.shade600,
+                    color: Colors.grey.shade700,
                   ),
                   const SizedBox(width: 6),
                   Expanded(
@@ -390,18 +445,18 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
                       '${rating.violationsLast30Days} speeding events in the last 30 days',
                       style: TextStyle(
                         fontSize: 13,
-                        color: Colors.grey.shade700,
+                        color: Colors.grey.shade800,
                       ),
                     ),
                   ),
                 ],
               ),
-              // naqqib: why this score button
+              // Naqqib: why this score button
               Align(
                 alignment: Alignment.centerRight,
                 child: TextButton.icon(
                   style: TextButton.styleFrom(
-                    foregroundColor: const Color(0xFF1F6E5C),
+                    foregroundColor: EmeraldPalette.teal,
                     padding: const EdgeInsets.symmetric(horizontal: 8),
                   ),
                   onPressed: () => Navigator.push(
@@ -432,16 +487,17 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
           return const Center(
             child: Padding(
               padding: EdgeInsets.all(16),
-              child: CircularProgressIndicator(color: Color(0xFF1F6E5C)),
+              child: CircularProgressIndicator(color: EmeraldPalette.teal),
             ),
           );
         }
 
         if (snapshot.hasError) {
           return _statusCard(
+            tintColor: Colors.red.shade100,
             child: Text(
               'Failed to load violations: ${snapshot.error}',
-              style: TextStyle(color: Colors.red.shade700),
+              style: TextStyle(color: Colors.red.shade800),
             ),
           );
         }
@@ -458,22 +514,26 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
               style: TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.w800,
-                color: Color(0xFF0B2E26),
+                color: EmeraldPalette.deep,
               ),
             ),
             const SizedBox(height: 10),
             if (violations.isEmpty)
               _statusCard(
+                tintColor: EmeraldPalette.mint,
                 child: const Row(
                   children: [
-                    Icon(Icons.check_circle_rounded, color: Color(0xFF10B981)),
+                    Icon(
+                      Icons.check_circle_rounded,
+                      color: EmeraldPalette.emerald,
+                    ),
                     SizedBox(width: 12),
                     Expanded(
                       child: Text(
                         'No recent violations recorded for this bus.',
                         style: TextStyle(
                           fontWeight: FontWeight.w600,
-                          color: Color(0xFF0B2E26),
+                          color: EmeraldPalette.deep,
                         ),
                       ),
                     ),
@@ -481,14 +541,14 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
                 ),
               )
             else
-              ...violations.map((v) => _violationTile(v)),
+              ...violations.map(_violationTile),
           ],
         );
       },
     );
   }
 
-  /// one violation card: speed, label, road, time ago
+  /// Liquid Glass violation card with Naqqib's SpeedSeverity badges & timeAgo
   Widget _violationTile(Violation v) {
     final severity = SpeedSeverity.of(v.speedKmh, limitKmh: v.limitKmh);
     final color = SpeedSeverity.color(severity);
@@ -496,105 +556,98 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
     final road = (v.roadName ?? '').trim();
     final hasRoad = road.isNotEmpty && road.toLowerCase() != 'unknown road';
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF0B2E26).withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(Icons.speed_rounded, color: color),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${v.speedKmh.toStringAsFixed(0)} km/h (limit ${limit.toStringAsFixed(0)} km/h)',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 14,
-                    color: Color(0xFF0B2E26),
-                  ),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: RepaintBoundary(
+        child: LiquidGlassContainer(
+          borderRadius: 18,
+          blurSigma: 10,
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: color.withValues(alpha: 0.3)),
                 ),
-                const SizedBox(height: 4),
-                Row(
+                child: Icon(Icons.speed_rounded, color: color),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: color.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        SpeedSeverity.label(severity),
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          color: color,
-                        ),
+                    Text(
+                      '${v.speedKmh.toStringAsFixed(0)} km/h (limit ${limit.toStringAsFixed(0)} km/h)',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                        color: EmeraldPalette.deep,
                       ),
                     ),
-                    if (hasRoad) ...[
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          road,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: color.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Text(
+                            SpeedSeverity.label(severity),
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: color,
+                            ),
+                          ),
                         ),
-                      ),
-                    ],
+                        if (hasRoad) ...[
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              road,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: Colors.grey.shade700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   ],
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                timeAgo(v.timestamp),
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.grey.shade700,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 8),
-          Text(
-            timeAgo(v.timestamp),
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: Colors.grey.shade600,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
 
-  Widget _statusCard({required Widget child}) {
-    return Container(
+  Widget _statusCard({required Widget child, Color? tintColor}) {
+    return LiquidGlassContainer(
+      borderRadius: 22,
       padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF0B2E26).withValues(alpha: 0.06),
-            blurRadius: 14,
-            offset: const Offset(0, 5),
-          ),
-        ],
-      ),
+      tintColor: tintColor,
       child: child,
     );
   }
@@ -603,101 +656,104 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
+      backgroundColor: Colors.transparent,
       builder: (context) => SafeArea(
-        child: SingleChildScrollView(
-          child: Padding(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          child: LiquidGlassContainer(
+            borderRadius: 28,
+            blurSigma: 20,
             padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFD6E4DF),
-                    borderRadius: BorderRadius.circular(99),
-                  ),
-                ),
-                const SizedBox(height: 18),
-                const Text(
-                  'Bus Boarding QR Code',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: Color(0xFF0B2E26),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '${widget.bus.plateNumber} • ${widget.bus.operatorName}',
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF5F7A72),
-                  ),
-                ),
-                const SizedBox(height: 20),
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(22),
-                    border: Border.all(
-                      color: const Color(0xFF1F6E5C).withValues(alpha: 0.25),
-                      width: 1.5,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF0B2E26).withValues(alpha: 0.06),
-                        blurRadius: 16,
-                        offset: const Offset(0, 6),
-                      ),
-                    ],
-                  ),
-                  child: QrImageView(
-                    data: widget.bus.id,
-                    version: QrVersions.auto,
-                    size: 200,
-                    eyeStyle: const QrEyeStyle(
-                      eyeShape: QrEyeShape.square,
-                      color: Color(0xFF0B2E26),
-                    ),
-                    dataModuleStyle: const QrDataModuleStyle(
-                      dataModuleShape: QrDataModuleShape.square,
-                      color: Color(0xFF0B2E26),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: EmeraldPalette.teal.withValues(alpha: 0.25),
+                      borderRadius: BorderRadius.circular(99),
                     ),
                   ),
-                ),
-                const SizedBox(height: 14),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
+                  const SizedBox(height: 18),
+                  const Text(
+                    'Bus Boarding QR Code',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: EmeraldPalette.deep,
+                    ),
                   ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFE6F7F1),
-                    borderRadius: BorderRadius.circular(99),
-                  ),
-                  child: Text(
-                    'ID: ${widget.bus.id}',
+                  const SizedBox(height: 4),
+                  Text(
+                    '${widget.bus.plateNumber} • ${widget.bus.operatorName}',
                     style: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF1F6E5C),
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF5F7A72),
                     ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  'Scan this code with BusSejiwa to open this bus profile instantly.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 12, color: Color(0xFF5F7A72)),
-                ),
-              ],
+                  const SizedBox(height: 20),
+                  // Keep crisp solid white behind QR so scanners read it reliably
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(
+                        color: EmeraldPalette.teal.withValues(alpha: 0.25),
+                        width: 1.5,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: EmeraldPalette.deep.withValues(alpha: 0.08),
+                          blurRadius: 16,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
+                    ),
+                    child: QrImageView(
+                      data: widget.bus.id,
+                      version: QrVersions.auto,
+                      size: 200,
+                      eyeStyle: const QrEyeStyle(
+                        eyeShape: QrEyeShape.square,
+                        color: EmeraldPalette.deep,
+                      ),
+                      dataModuleStyle: const QrDataModuleStyle(
+                        dataModuleShape: QrDataModuleShape.square,
+                        color: EmeraldPalette.deep,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: EmeraldPalette.emerald.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Text(
+                      'ID: ${widget.bus.id}',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: EmeraldPalette.teal,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Scan this code with BusSejiwa to open this bus profile instantly.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: Color(0xFF5F7A72)),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -721,11 +777,11 @@ class _InfoRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Icon(icon, size: 20, color: const Color(0xFF1F6E5C)),
+        Icon(icon, size: 20, color: EmeraldPalette.teal),
         const SizedBox(width: 12),
         Text(
           label,
-          style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+          style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
         ),
         const SizedBox(width: 16),
         Expanded(
@@ -735,7 +791,7 @@ class _InfoRow extends StatelessWidget {
             style: const TextStyle(
               fontSize: 13.5,
               fontWeight: FontWeight.w700,
-              color: Color(0xFF0B2E26),
+              color: EmeraldPalette.deep,
             ),
           ),
         ),
@@ -766,21 +822,19 @@ class _LiveTelemetryBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final bool isFast = speedKmh > 80;
     final Color accent =
-        isFast ? const Color(0xFFD97706) : const Color(0xFF1F6E5C);
+        isFast ? const Color(0xFFD97706) : EmeraldPalette.teal;
 
-    return Container(
+    return LiquidGlassContainer(
+      borderRadius: 18,
+      blurSigma: 12,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      decoration: BoxDecoration(
-        color: isFast ? const Color(0xFFFEF3C7) : const Color(0xFFE6F7F1),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: accent.withValues(alpha: 0.25)),
-      ),
+      tintColor: isFast ? const Color(0xFFFDE68A) : EmeraldPalette.mint,
       child: Row(
         children: [
           Container(
             padding: const EdgeInsets.all(9),
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: Colors.white.withValues(alpha: 0.88),
               borderRadius: BorderRadius.circular(12),
             ),
             child: Icon(Icons.speed_rounded, color: accent, size: 22),
@@ -795,7 +849,7 @@ class _LiveTelemetryBanner extends StatelessWidget {
                   style: const TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w800,
-                    color: Color(0xFF0B2E26),
+                    color: EmeraldPalette.deep,
                   ),
                 ),
                 const SizedBox(height: 2),

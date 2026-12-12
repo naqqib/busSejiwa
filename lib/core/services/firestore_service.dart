@@ -183,4 +183,72 @@ class FirestoreService {
     final snap = await _ratings.orderBy('score', descending: true).get();
     return snap.docs.map(Rating.fromDoc).toList();
   }
+
+    /// Pings Firestore server so pull-to-refresh fetches the latest bus state.
+  Future<void> pingServerRefresh() async {
+    try {
+      await _buses.limit(1).get(const GetOptions(source: Source.server));
+    } catch (_) {
+      // Offline fallback — UI will still recalculate timestamps locally
+    }
+  }
+
+    /// Streams live fleet-wide safety averages for the Home Screen Fleet Safety Index card.
+  Stream<FleetSafetySummary> streamFleetSafetySummary() {
+    return _ratings.snapshots().map((snap) {
+      if (snap.docs.isEmpty) return FleetSafetySummary.empty;
+
+      double sum = 0.0;
+      int validCount = 0;
+      int safeCount = 0;
+      int flaggedCount = 0;
+
+      for (final doc in snap.docs) {
+        final rawScore = doc.data()['score'];
+        if (rawScore is num) {
+          final score = rawScore.toDouble().clamp(0.0, 100.0);
+          sum += score;
+          validCount++;
+          if (score >= 80.0) {
+            safeCount++;
+          } else {
+            flaggedCount++;
+          }
+        }
+      }
+
+      if (validCount == 0) return FleetSafetySummary.empty;
+
+      return FleetSafetySummary(
+        averageScore: sum / validCount,
+        totalBuses: validCount,
+        safeBuses: safeCount,
+        flaggedBuses: flaggedCount,
+      );
+    });
+  }
+
 }
+
+/// Aggregated fleet safety metrics computed from the `ratings` collection.
+class FleetSafetySummary {
+  final double averageScore;
+  final int totalBuses;
+  final int safeBuses; // score >= 80
+  final int flaggedBuses; // score < 80
+
+  const FleetSafetySummary({
+    required this.averageScore,
+    required this.totalBuses,
+    required this.safeBuses,
+    required this.flaggedBuses,
+  });
+
+  static const empty = FleetSafetySummary(
+    averageScore: 0.0,
+    totalBuses: 0,
+    safeBuses: 0,
+    flaggedBuses: 0,
+  );
+}
+
