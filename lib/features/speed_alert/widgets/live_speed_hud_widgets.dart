@@ -3,56 +3,93 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/models.dart';
-import '../route_navigation_state.dart';
 import '../speed_compliance_tracker.dart';
 import '../speed_zone.dart';
 
-/// Top dark navigation banner displaying the directional cue, distance to next
-/// waypoint, current/upcoming road name, and compact active bus metadata.
-class TopNavigationBanner extends StatelessWidget {
+/// Live GPS tracking lifecycle state shown in the monitoring HUD.
+enum GpsTrackingStatus {
+  searching,
+  active,
+  locationDisabled,
+  permissionRequired,
+  demoMode;
+
+  /// Human-readable status label for HUD badges and diagnostics.
+  String get label => switch (this) {
+        GpsTrackingStatus.searching => 'Searching for GPS...',
+        GpsTrackingStatus.active => 'Live GPS Active',
+        GpsTrackingStatus.locationDisabled => 'Location Disabled',
+        GpsTrackingStatus.permissionRequired => 'Permission Required',
+        GpsTrackingStatus.demoMode => 'Demo Mode',
+      };
+}
+
+/// Top dark header card displaying the current road name, speed-limit rule,
+/// active bus metadata, and live GPS status badge.
+class LiveMonitorHeader extends StatelessWidget {
   final Bus bus;
-  final TurnDirection turnDirection;
-  final double distanceToNextMeters;
   final String roadName;
-  final String? nextWaypointName;
-  final bool isDemoMode;
-  final bool isSimulating;
+  final String? limitRuleSubtitle;
+  final GpsTrackingStatus gpsStatus;
   final VoidCallback onBack;
   final VoidCallback? onSwitchBus;
-  final VoidCallback? onToggleSimulationMode;
+  final VoidCallback? onStatusTap;
 
-  const TopNavigationBanner({
+  const LiveMonitorHeader({
     super.key,
     required this.bus,
-    required this.turnDirection,
-    required this.distanceToNextMeters,
     required this.roadName,
-    this.nextWaypointName,
-    required this.isDemoMode,
-    required this.isSimulating,
+    this.limitRuleSubtitle,
+    required this.gpsStatus,
     required this.onBack,
     this.onSwitchBus,
-    this.onToggleSimulationMode,
+    this.onStatusTap,
   });
 
-  IconData _turnIcon() {
-    return switch (turnDirection) {
-      TurnDirection.straight => Icons.straight_rounded,
-      TurnDirection.slightLeft => Icons.turn_slight_left_rounded,
-      TurnDirection.left => Icons.turn_left_rounded,
-      TurnDirection.slightRight => Icons.turn_slight_right_rounded,
-      TurnDirection.right => Icons.turn_right_rounded,
-      TurnDirection.arrive => Icons.flag_rounded,
-    };
-  }
+  IconData _statusIcon() => switch (gpsStatus) {
+        GpsTrackingStatus.active => Icons.gps_fixed_rounded,
+        GpsTrackingStatus.searching => Icons.gps_not_fixed_rounded,
+        GpsTrackingStatus.locationDisabled ||
+        GpsTrackingStatus.permissionRequired =>
+          Icons.location_off_rounded,
+        GpsTrackingStatus.demoMode => Icons.tune_rounded,
+      };
+
+  Color _statusDotColor() => switch (gpsStatus) {
+        GpsTrackingStatus.active => const Color(0xFF34D399),
+        GpsTrackingStatus.searching => const Color(0xFFFBBF24),
+        GpsTrackingStatus.locationDisabled ||
+        GpsTrackingStatus.permissionRequired =>
+          const Color(0xFFF87171),
+        GpsTrackingStatus.demoMode => const Color(0xFFFBBF24),
+      };
+
+  Color _statusTextColor() => switch (gpsStatus) {
+        GpsTrackingStatus.active => const Color(0xFF6EE7B7),
+        GpsTrackingStatus.searching => const Color(0xFFFDE68A),
+        GpsTrackingStatus.locationDisabled ||
+        GpsTrackingStatus.permissionRequired =>
+          const Color(0xFFFCA5A5),
+        GpsTrackingStatus.demoMode => const Color(0xFFFCD34D),
+      };
+
+  Color _statusBgColor() => switch (gpsStatus) {
+        GpsTrackingStatus.active =>
+          const Color(0xFF10B981).withValues(alpha: 0.20),
+        GpsTrackingStatus.searching =>
+          const Color(0xFFF59E0B).withValues(alpha: 0.20),
+        GpsTrackingStatus.locationDisabled ||
+        GpsTrackingStatus.permissionRequired =>
+          const Color(0xFFEF4444).withValues(alpha: 0.22),
+        GpsTrackingStatus.demoMode =>
+          const Color(0xFFF59E0B).withValues(alpha: 0.22),
+      };
 
   @override
   Widget build(BuildContext context) {
-    final subtitle = nextWaypointName != null &&
-            nextWaypointName!.isNotEmpty &&
-            nextWaypointName != roadName
-        ? '$roadName • Next: $nextWaypointName'
-        : roadName;
+    final subtitle = (limitRuleSubtitle != null && limitRuleSubtitle!.isNotEmpty)
+        ? limitRuleSubtitle!
+        : 'Speed limit monitoring active';
 
     return Container(
       width: double.infinity,
@@ -94,9 +131,9 @@ class TopNavigationBanner extends StatelessWidget {
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Icon(
-                      _turnIcon(),
-                      color: Colors.white,
-                      size: 30,
+                      _statusIcon(),
+                      color: _statusDotColor(),
+                      size: 24,
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -106,13 +143,15 @@ class TopNavigationBanner extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          formatDistanceMeters(distanceToNextMeters),
+                          roadName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             color: Colors.white,
-                            fontSize: 24,
+                            fontSize: 20,
                             fontWeight: FontWeight.w800,
-                            height: 1.1,
-                            letterSpacing: -0.3,
+                            height: 1.15,
+                            letterSpacing: -0.2,
                           ),
                         ),
                         const SizedBox(height: 2),
@@ -122,7 +161,7 @@ class TopNavigationBanner extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             color: Color(0xFF38BDF8),
-                            fontSize: 14,
+                            fontSize: 13,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
@@ -188,26 +227,20 @@ class TopNavigationBanner extends StatelessWidget {
                         ),
                       ),
                     ),
-                    if (isSimulating || isDemoMode || onToggleSimulationMode != null) ...[
-                      const SizedBox(width: 6),
-                      GestureDetector(
-                        onTap: onToggleSimulationMode,
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: GestureDetector(
+                        onTap: onStatusTap,
                         child: Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 8,
                             vertical: 3,
                           ),
                           decoration: BoxDecoration(
-                            color: (isSimulating || isDemoMode)
-                                ? const Color(0xFFF59E0B).withValues(alpha: 0.22)
-                                : const Color(0xFF10B981).withValues(alpha: 0.20),
+                            color: _statusBgColor(),
                             borderRadius: BorderRadius.circular(8),
                             border: Border.all(
-                              color: (isSimulating || isDemoMode)
-                                  ? const Color(0xFFF59E0B)
-                                      .withValues(alpha: 0.45)
-                                  : const Color(0xFF10B981)
-                                      .withValues(alpha: 0.45),
+                              color: _statusDotColor().withValues(alpha: 0.45),
                             ),
                           ),
                           child: Row(
@@ -218,31 +251,29 @@ class TopNavigationBanner extends StatelessWidget {
                                 height: 6,
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
-                                  color: (isSimulating || isDemoMode)
-                                      ? const Color(0xFFFBBF24)
-                                      : const Color(0xFF34D399),
+                                  color: _statusDotColor(),
                                 ),
                               ),
                               const SizedBox(width: 5),
-                              Text(
-                                isSimulating
-                                    ? 'SIM'
-                                    : (isDemoMode ? 'DEMO' : 'LIVE GPS'),
-                                style: TextStyle(
-                                  color: (isSimulating || isDemoMode)
-                                      ? const Color(0xFFFCD34D)
-                                      : const Color(0xFF6EE7B7),
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w800,
+                              Flexible(
+                                child: Text(
+                                  gpsStatus.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: _statusTextColor(),
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                  ),
                                 ),
                               ),
                             ],
                           ),
                         ),
                       ),
-                    ],
-                    const Spacer(),
-                    if (onSwitchBus != null)
+                    ),
+                    if (onSwitchBus != null) ...[
+                      const SizedBox(width: 8),
                       GestureDetector(
                         onTap: onSwitchBus,
                         child: Container(
@@ -267,6 +298,7 @@ class TopNavigationBanner extends StatelessWidget {
                           ),
                         ),
                       ),
+                    ],
                   ],
                 ),
               ),
@@ -423,13 +455,12 @@ class FloatingSpeedHud extends StatelessWidget {
   }
 }
 
-/// Right-side vertical stack of circular floating action buttons for route
-/// framing, follow-bus recentering, alert mute toggle, and demo/sim controls.
+/// Right-side vertical stack of circular floating action buttons for live
+/// follow-bus recentering, alert mute toggle, and GPS/demo controls.
 class MapActionButtons extends StatelessWidget {
   final bool isFollowingBus;
   final bool isMuted;
-  final bool isSimulating;
-  final VoidCallback onFitRoute;
+  final bool isDemoMode;
   final VoidCallback onRecenter;
   final VoidCallback onToggleMute;
   final VoidCallback onOpenControls;
@@ -438,8 +469,7 @@ class MapActionButtons extends StatelessWidget {
     super.key,
     required this.isFollowingBus,
     required this.isMuted,
-    required this.isSimulating,
-    required this.onFitRoute,
+    required this.isDemoMode,
     required this.onRecenter,
     required this.onToggleMute,
     required this.onOpenControls,
@@ -451,16 +481,8 @@ class MapActionButtons extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         _ActionCircleButton(
-          icon: Icons.route_rounded,
-          tooltip: 'Fit full route',
-          backgroundColor: Colors.white,
-          iconColor: const Color(0xFF1E2229),
-          onPressed: onFitRoute,
-        ),
-        const SizedBox(height: 10),
-        _ActionCircleButton(
           icon: Icons.my_location_rounded,
-          tooltip: 'Re-center on bus',
+          tooltip: 'Re-center on live GPS',
           backgroundColor:
               isFollowingBus ? const Color(0xFF4F46E5) : Colors.white,
           iconColor: isFollowingBus ? Colors.white : const Color(0xFF1E2229),
@@ -481,18 +503,16 @@ class MapActionButtons extends StatelessWidget {
           clipBehavior: Clip.none,
           children: [
             _ActionCircleButton(
-              icon: isSimulating
-                  ? Icons.play_circle_filled_rounded
-                  : Icons.tune_rounded,
-              tooltip: 'Simulation & demo controls',
+              icon: Icons.tune_rounded,
+              tooltip: 'GPS & speed controls',
               backgroundColor:
-                  isSimulating ? const Color(0xFF1E2229) : Colors.white,
-              iconColor: isSimulating
-                  ? const Color(0xFF38BDF8)
+                  isDemoMode ? const Color(0xFF1E2229) : Colors.white,
+              iconColor: isDemoMode
+                  ? const Color(0xFFFBBF24)
                   : const Color(0xFF1E2229),
               onPressed: onOpenControls,
             ),
-            if (isSimulating)
+            if (isDemoMode)
               Positioned(
                 right: 2,
                 top: 2,
@@ -500,7 +520,7 @@ class MapActionButtons extends StatelessWidget {
                   width: 10,
                   height: 10,
                   decoration: BoxDecoration(
-                    color: const Color(0xFF10B981),
+                    color: const Color(0xFFF59E0B),
                     shape: BoxShape.circle,
                     border: Border.all(color: Colors.white, width: 1.5),
                   ),
@@ -557,46 +577,100 @@ class _ActionCircleButton extends StatelessWidget {
   }
 }
 
-/// Anchored white bottom card displaying Start -> Endpoint labels, remaining time
-/// / ETA / distance, route progress bar, and dynamic speed alert banner.
-class TripProgressAlertSheet extends StatelessWidget {
-  final RouteProgressSnapshot progress;
+/// Anchored white bottom card showing live GPS telemetry (collapsible),
+/// active trip metrics (distance, max speed, duration), and dynamic speed alert
+/// status without route navigation chrome.
+class LiveSpeedStatusSheet extends StatefulWidget {
   final double currentSpeedKmh;
   final double speedLimitKmh;
   final ComplianceState complianceState;
   final Severity? severity;
   final bool? isOverspeedAlert;
   final ResolvedSpeedLimit? resolvedLimit;
+  final double distanceTraveledKm;
+  final double maxSpeedKmh;
+  final Duration tripDuration;
   final int violationsCount;
+  final GpsTrackingStatus gpsStatus;
+  final double? latitude;
+  final double? longitude;
+  final double? accuracyMeters;
+  final String? gpsDetailNote;
 
-  const TripProgressAlertSheet({
+  const LiveSpeedStatusSheet({
     super.key,
-    required this.progress,
     required this.currentSpeedKmh,
     required this.speedLimitKmh,
     required this.complianceState,
     this.severity,
     this.isOverspeedAlert,
     this.resolvedLimit,
+    required this.distanceTraveledKm,
+    required this.maxSpeedKmh,
+    required this.tripDuration,
     required this.violationsCount,
+    required this.gpsStatus,
+    this.latitude,
+    this.longitude,
+    this.accuracyMeters,
+    this.gpsDetailNote,
   });
 
+  @override
+  State<LiveSpeedStatusSheet> createState() => _LiveSpeedStatusSheetState();
+}
+
+class _LiveSpeedStatusSheetState extends State<LiveSpeedStatusSheet> {
+  bool _showTelemetryDetails = false;
+
   bool get _isOverspeed =>
-      isOverspeedAlert ?? (complianceState == ComplianceState.overspeed);
+      widget.isOverspeedAlert ??
+      (widget.complianceState == ComplianceState.overspeed);
+
+  Color _gpsDotColor() => switch (widget.gpsStatus) {
+        GpsTrackingStatus.active => const Color(0xFF10B981),
+        GpsTrackingStatus.searching => const Color(0xFFF59E0B),
+        GpsTrackingStatus.locationDisabled ||
+        GpsTrackingStatus.permissionRequired =>
+          const Color(0xFFEF4444),
+        GpsTrackingStatus.demoMode => const Color(0xFFF59E0B),
+      };
+
+  String _formatTripDuration(Duration d) {
+    final totalSeconds = math.max(0, d.inSeconds);
+    final hours = totalSeconds ~/ 3600;
+    final minutes = (totalSeconds % 3600) ~/ 60;
+    final seconds = totalSeconds % 60;
+    if (hours > 0) {
+      return '${hours}h ${minutes.toString().padLeft(2, '0')}m';
+    }
+    return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+  }
+
+  String _telemetrySummaryLine() {
+    final parts = <String>[];
+    if (widget.latitude != null && widget.longitude != null) {
+      parts.add(
+        '${widget.latitude!.toStringAsFixed(5)}, ${widget.longitude!.toStringAsFixed(5)}',
+      );
+    } else {
+      parts.add('Coordinates pending');
+    }
+    if (widget.accuracyMeters != null && widget.accuracyMeters!.isFinite) {
+      parts.add('±${widget.accuracyMeters!.round()} m');
+    }
+    if (widget.gpsDetailNote != null && widget.gpsDetailNote!.isNotEmpty) {
+      parts.add(widget.gpsDetailNote!);
+    }
+    return parts.join(' • ');
+  }
 
   @override
   Widget build(BuildContext context) {
-    final durationText = formatEtaDuration(progress.remainingDuration);
-    final etaText = formatClockTime(progress.eta);
-    final remainingDistText =
-        formatDistanceMeters(progress.remainingDistanceKm * 1000.0);
-
-    final progressBarColor = _isOverspeed
-        ? const Color(0xFFEF4444)
-        : (progress.upcomingSpeedZone != null ||
-                complianceState == ComplianceState.approaching)
-            ? const Color(0xFFF59E0B)
-            : const Color(0xFF4F46E5);
+    final accuracyBadge =
+        widget.accuracyMeters != null && widget.accuracyMeters!.isFinite
+            ? ' • ±${widget.accuracyMeters!.round()} m'
+            : '';
 
     return Container(
       width: double.infinity,
@@ -632,50 +706,48 @@ class TripProgressAlertSheet extends StatelessWidget {
               ),
               Row(
                 children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: const BoxDecoration(
-                      color: Color(0xFF10B981),
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      progress.startLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF475569),
+                  Expanded(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => setState(
+                        () => _showTelemetryDetails = !_showTelemetryDetails,
                       ),
-                    ),
-                  ),
-                  const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 6),
-                    child: Icon(
-                      Icons.arrow_forward_rounded,
-                      size: 14,
-                      color: Color(0xFF94A3B8),
-                    ),
-                  ),
-                  const Icon(
-                    Icons.location_on_rounded,
-                    size: 14,
-                    color: Color(0xFFEF4444),
-                  ),
-                  const SizedBox(width: 3),
-                  Flexible(
-                    child: Text(
-                      progress.endLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF0F172A),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                color: _gpsDotColor(),
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                '${widget.gpsStatus.label}$accuracyBadge',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF334155),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Icon(
+                              _showTelemetryDetails
+                                  ? Icons.expand_less_rounded
+                                  : Icons.expand_more_rounded,
+                              size: 16,
+                              color: const Color(0xFF64748B),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -686,17 +758,17 @@ class TripProgressAlertSheet extends StatelessWidget {
                       vertical: 3,
                     ),
                     decoration: BoxDecoration(
-                      color: violationsCount > 0
+                      color: widget.violationsCount > 0
                           ? const Color(0xFFFEE2E2)
                           : const Color(0xFFF1F5F9),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Text(
-                      '$violationsCount ${violationsCount == 1 ? 'alert' : 'alerts'}',
+                      '${widget.violationsCount} ${widget.violationsCount == 1 ? 'alert' : 'alerts'}',
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w800,
-                        color: violationsCount > 0
+                        color: widget.violationsCount > 0
                             ? const Color(0xFFB91C1C)
                             : const Color(0xFF64748B),
                       ),
@@ -704,63 +776,61 @@ class TripProgressAlertSheet extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
+              if (_showTelemetryDetails) ...[
+                const SizedBox(height: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Text(
+                    _telemetrySummaryLine(),
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF475569),
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
               Row(
-                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text(
-                    durationText,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w900,
-                      color: Color(0xFF0F172A),
+                  Expanded(
+                    child: _TripMetricTile(
+                      label: 'Distance',
+                      value: '${widget.distanceTraveledKm.toStringAsFixed(1)} km',
                     ),
                   ),
-                  const Text(
-                    '  •  ',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF94A3B8),
+                  Container(
+                    width: 1,
+                    height: 28,
+                    color: const Color(0xFFE2E8F0),
+                  ),
+                  Expanded(
+                    child: _TripMetricTile(
+                      label: 'Max Speed',
+                      value: '${widget.maxSpeedKmh.round()} km/h',
                     ),
                   ),
-                  Text(
-                    etaText,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w900,
-                      color: Color(0xFF0F172A),
-                    ),
+                  Container(
+                    width: 1,
+                    height: 28,
+                    color: const Color(0xFFE2E8F0),
                   ),
-                  const Text(
-                    '  •  ',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF94A3B8),
-                    ),
-                  ),
-                  Text(
-                    remainingDistText,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w900,
-                      color: Color(0xFF0F172A),
+                  Expanded(
+                    child: _TripMetricTile(
+                      label: 'Duration',
+                      value: _formatTripDuration(widget.tripDuration),
                     ),
                   ),
                 ],
-              ),
-              const SizedBox(height: 10),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: SizedBox(
-                  height: 5,
-                  child: LinearProgressIndicator(
-                    value: progress.progress.clamp(0.0, 1.0),
-                    backgroundColor: const Color(0xFFE2E8F0),
-                    valueColor: AlwaysStoppedAnimation<Color>(progressBarColor),
-                  ),
-                ),
               ),
               const SizedBox(height: 12),
               _buildAlertStrip(),
@@ -772,18 +842,19 @@ class TripProgressAlertSheet extends StatelessWidget {
   }
 
   Widget _buildAlertStrip() {
-    final limitInt = speedLimitKmh.round();
-    final upcoming = progress.upcomingSpeedZone;
+    final limitInt = widget.speedLimitKmh.round();
+    final activeZone = widget.resolvedLimit?.activeZoneLabel;
 
     if (_isOverspeed) {
-      final excess = (currentSpeedKmh - speedLimitKmh).round().clamp(1, 999);
-      final isSevere = severity == Severity.critical ||
-          severity == Severity.danger ||
+      final excess =
+          (widget.currentSpeedKmh - widget.speedLimitKmh).round().clamp(1, 999);
+      final isSevere = widget.severity == Severity.critical ||
+          widget.severity == Severity.danger ||
           excess > 10;
       final bgColor =
           isSevere ? const Color(0xFFDC2626) : const Color(0xFFD97706);
-      final zoneLabel = resolvedLimit?.activeZoneLabel ??
-          (resolvedLimit?.roadName ?? progress.currentLeg.roadName);
+      final zoneLabel =
+          activeZone ?? widget.resolvedLimit?.roadName ?? 'Current Road';
 
       return AnimatedContainer(
         duration: const Duration(milliseconds: 220),
@@ -831,15 +902,7 @@ class TripProgressAlertSheet extends StatelessWidget {
       );
     }
 
-    if (upcoming != null) {
-      final zoneDist = formatDistanceMeters(upcoming.distanceMeters);
-      final titleText = upcoming.isInside
-          ? 'In ${upcoming.name} (${upcoming.limitKmh.round()} km/h)'
-          : 'Speed check zone ahead in $zoneDist';
-      final subtitleText = upcoming.isInside
-          ? 'Maintain ≤ ${upcoming.limitKmh.round()} km/h through zone'
-          : '${upcoming.name} • Limit ${upcoming.limitKmh.round()} km/h';
-
+    if (activeZone != null && activeZone.isNotEmpty) {
       return AnimatedContainer(
         duration: const Duration(milliseconds: 220),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
@@ -869,7 +932,7 @@ class TripProgressAlertSheet extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    titleText,
+                    'In $activeZone ($limitInt km/h)',
                     style: const TextStyle(
                       color: Color(0xFF78350F),
                       fontSize: 13.5,
@@ -877,7 +940,7 @@ class TripProgressAlertSheet extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    subtitleText,
+                    'Maintain ≤ $limitInt km/h through zone',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -894,7 +957,7 @@ class TripProgressAlertSheet extends StatelessWidget {
       );
     }
 
-    if (complianceState == ComplianceState.approaching) {
+    if (widget.complianceState == ComplianceState.approaching) {
       return AnimatedContainer(
         duration: const Duration(milliseconds: 220),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
@@ -926,7 +989,7 @@ class TripProgressAlertSheet extends StatelessWidget {
       );
     }
 
-    final reasonText = resolvedLimit?.reason ?? 'Road limit $limitInt km/h';
+    final reasonText = widget.resolvedLimit?.reason ?? 'Road limit $limitInt km/h';
     return AnimatedContainer(
       duration: const Duration(milliseconds: 220),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
@@ -975,56 +1038,36 @@ class TripProgressAlertSheet extends StatelessWidget {
   }
 }
 
-/// Map origin badge at the route start coordinate.
-class StartRouteMarker extends StatelessWidget {
+class _TripMetricTile extends StatelessWidget {
   final String label;
+  final String value;
 
-  const StartRouteMarker({super.key, required this.label});
+  const _TripMetricTile({
+    required this.label,
+    required this.value,
+  });
 
   @override
   Widget build(BuildContext context) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          decoration: BoxDecoration(
-            color: const Color(0xFF111318),
-            borderRadius: BorderRadius.circular(10),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.22),
-                blurRadius: 6,
-                offset: const Offset(0, 2),
-              ),
-            ],
-          ),
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 10.5,
-              fontWeight: FontWeight.w800,
-            ),
+        Text(
+          value,
+          style: const TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w900,
+            color: Color(0xFF0F172A),
+            fontFeatures: [FontFeature.tabularFigures()],
           ),
         ),
-        const SizedBox(height: 3),
-        Container(
-          width: 18,
-          height: 18,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: const Color(0xFF10B981),
-            border: Border.all(color: Colors.white, width: 3),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.25),
-                blurRadius: 6,
-                offset: const Offset(0, 2),
-              ),
-            ],
+        const SizedBox(height: 1),
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w700,
+            color: Color(0xFF64748B),
           ),
         ),
       ],
@@ -1032,73 +1075,7 @@ class StartRouteMarker extends StatelessWidget {
   }
 }
 
-/// Red location pin marker at the route destination endpoint.
-class EndpointRouteMarker extends StatelessWidget {
-  final String label;
-
-  const EndpointRouteMarker({super.key, required this.label});
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          decoration: BoxDecoration(
-            color: const Color(0xFF111318),
-            borderRadius: BorderRadius.circular(10),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.25),
-                blurRadius: 6,
-                offset: const Offset(0, 2),
-              ),
-            ],
-          ),
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 10.5,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-        ),
-        const SizedBox(height: 2),
-        Stack(
-          alignment: Alignment.center,
-          children: [
-            Container(
-              width: 28,
-              height: 28,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: Colors.white.withValues(alpha: 0.92),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.25),
-                    blurRadius: 6,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-            ),
-            const Icon(
-              Icons.location_on_rounded,
-              color: Color(0xFFEF4444),
-              size: 28,
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-/// Floating dark-purple pill badge for street / checkpoint names on the map.
+/// Floating dark-indigo pill badge for street / road names on the map.
 class MapRoadPillBadge extends StatelessWidget {
   final String text;
   final bool isUpcoming;
@@ -1264,6 +1241,72 @@ class SpeedZonePinMarker extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Compact red destination pin + dark label pill for marking the trip destination.
+class DestinationPinMarker extends StatelessWidget {
+  final String label;
+
+  const DestinationPinMarker({super.key, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+            color: const Color(0xFF111318),
+            borderRadius: BorderRadius.circular(10),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.25),
+                blurRadius: 6,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+        const SizedBox(height: 2),
+        Stack(
+          alignment: Alignment.center,
+          children: [
+            Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white.withValues(alpha: 0.92),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.25),
+                    blurRadius: 6,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(
+              Icons.location_on_rounded,
+              color: Color(0xFFEF4444),
+              size: 28,
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

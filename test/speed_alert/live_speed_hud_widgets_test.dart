@@ -1,10 +1,8 @@
 import 'package:bussejiwa/core/models/models.dart';
-import 'package:bussejiwa/features/speed_alert/route_navigation_state.dart';
 import 'package:bussejiwa/features/speed_alert/speed_compliance_tracker.dart';
+import 'package:bussejiwa/features/speed_alert/speed_zone.dart';
 import 'package:bussejiwa/features/speed_alert/widgets/live_speed_hud_widgets.dart';
-import 'package:bussejiwa/features/test_data/demo_route.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
@@ -19,54 +17,56 @@ void main() {
     createdAt: DateTime(2026, 1, 1),
   );
 
-  RouteProgressSnapshot makeProgress({UpcomingSpeedZone? zone}) {
-    return RouteProgressSnapshot(
-      completedPoints: const [LatLng(3.1342, 101.6865), LatLng(3.1235, 101.6788)],
-      remainingPoints: const [LatLng(3.1235, 101.6788), LatLng(3.0772, 101.7114)],
-      fullPoints: const [LatLng(3.1342, 101.6865), LatLng(3.0772, 101.7114)],
-      progress: 0.45,
-      distanceTraveledKm: 4.2,
-      remainingDistanceKm: 4.8,
-      totalDistanceKm: 9.0,
-      remainingDuration: const Duration(minutes: 11),
-      eta: DateTime(2026, 12, 11, 9, 53),
-      currentLeg: klSentralToTbsRoute.waypoints[2],
-      nextWaypoint: klSentralToTbsRoute.waypoints[3],
-      distanceToNextWaypointMeters: 400,
-      nextTurnDirection: TurnDirection.slightRight,
-      upcomingSpeedZone: zone,
-      startLabel: 'KL Sentral',
-      endLabel: 'TBS Kuala Lumpur',
+  ResolvedSpeedLimit makeResolved({
+    double limit = 60,
+    String road = 'Jalan Travers',
+    String? activeZoneLabel,
+  }) {
+    return ResolvedSpeedLimit(
+      effectiveLimitKmh: limit,
+      roadLimitKmh: limit,
+      busClassCapKmh: 80,
+      activeZoneLabel: activeZoneLabel,
+      source: activeZoneLabel != null
+          ? LimitSource.sensitiveZone
+          : LimitSource.explicitMaxspeed,
+      roadName: road,
+      reason: 'OSM maxspeed (${limit.toInt()} km/h)',
+      busClassRule: 'Express Bus • Cap 80 km/h',
+      confidence: 0.9,
     );
   }
 
-  testWidgets('TopNavigationBanner renders distance, road name, and bus plate',
+  testWidgets('LiveMonitorHeader renders road, subtitle, bus info, and all GPS statuses',
       (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: TopNavigationBanner(
-            bus: sampleBus,
-            turnDirection: TurnDirection.slightRight,
-            distanceToNextMeters: 400,
-            roadName: 'Jalan Syed Putra',
-            nextWaypointName: 'Mid Valley',
-            isDemoMode: true,
-            isSimulating: true,
-            onBack: () {},
-            onSwitchBus: () {},
+    for (final status in GpsTrackingStatus.values) {
+      var tapped = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: LiveMonitorHeader(
+              bus: sampleBus,
+              roadName: 'Jalan Travers',
+              limitRuleSubtitle: 'OSM maxspeed (60 km/h)',
+              gpsStatus: status,
+              onBack: () {},
+              onSwitchBus: () {},
+              onStatusTap: () => tapped++,
+            ),
           ),
         ),
-      ),
-    );
+      );
 
-    expect(find.text('400 m'), findsOneWidget);
-    expect(find.text('Jalan Syed Putra • Next: Mid Valley'), findsOneWidget);
-    expect(find.text('WXY 1234'), findsOneWidget);
-    expect(find.text('SIM'), findsOneWidget);
+      expect(find.text('Jalan Travers'), findsOneWidget);
+      expect(find.text('OSM maxspeed (60 km/h)'), findsOneWidget);
+      expect(find.text('WXY 1234'), findsOneWidget);
+      expect(find.text(status.label), findsOneWidget);
+      await tester.tap(find.text(status.label));
+      expect(tapped, 1);
+    }
   });
 
-  testWidgets('FloatingSpeedHud displays speed, limit, and toggles pulse cleanly',
+  testWidgets('FloatingSpeedHud displays speed, limit, and overspeed border transition',
       (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
@@ -84,7 +84,6 @@ void main() {
     expect(find.text('km/h'), findsOneWidget);
     expect(find.text('60'), findsOneWidget);
 
-    // Switch into overspeed state and pump animation frames.
     await tester.pumpWidget(
       const MaterialApp(
         home: Scaffold(
@@ -101,9 +100,8 @@ void main() {
     expect(find.text('82'), findsOneWidget);
   });
 
-  testWidgets('MapActionButtons triggers fit, recenter, mute, and controls callbacks',
+  testWidgets('MapActionButtons omits route fit button and triggers recenter, mute, controls',
       (tester) async {
-    var fitCalls = 0;
     var recenterCalls = 0;
     var muteCalls = 0;
     var controlsCalls = 0;
@@ -114,8 +112,7 @@ void main() {
           body: MapActionButtons(
             isFollowingBus: true,
             isMuted: false,
-            isSimulating: false,
-            onFitRoute: () => fitCalls++,
+            isDemoMode: false,
             onRecenter: () => recenterCalls++,
             onToggleMute: () => muteCalls++,
             onOpenControls: () => controlsCalls++,
@@ -124,77 +121,94 @@ void main() {
       ),
     );
 
-    await tester.tap(find.byIcon(Icons.route_rounded));
+    expect(find.byIcon(Icons.route_rounded), findsNothing);
     await tester.tap(find.byIcon(Icons.my_location_rounded));
     await tester.tap(find.byIcon(Icons.volume_up_rounded));
     await tester.tap(find.byIcon(Icons.tune_rounded));
 
-    expect(fitCalls, 1);
     expect(recenterCalls, 1);
     expect(muteCalls, 1);
     expect(controlsCalls, 1);
   });
 
-  testWidgets('TripProgressAlertSheet switches between safe, zone-ahead, and overspeed banners',
+  testWidgets('LiveSpeedStatusSheet renders trip metrics, collapsible telemetry, and alert states',
       (tester) async {
-    // 1. Safe driving state
+    // 1. Safe driving state + collapsible telemetry
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: TripProgressAlertSheet(
-            progress: makeProgress(),
+          body: LiveSpeedStatusSheet(
             currentSpeedKmh: 52,
             speedLimitKmh: 60,
             complianceState: ComplianceState.normal,
+            resolvedLimit: makeResolved(limit: 60),
+            distanceTraveledKm: 4.8,
+            maxSpeedKmh: 64,
+            tripDuration: const Duration(minutes: 11, seconds: 5),
             violationsCount: 0,
+            gpsStatus: GpsTrackingStatus.active,
+            latitude: 3.13421,
+            longitude: 101.68652,
+            accuracyMeters: 8.4,
+            gpsDetailNote: 'Fused/Native GPS • Doppler speed',
           ),
         ),
       ),
     );
 
-    expect(find.text('11 min'), findsOneWidget);
-    expect(find.text('9:53 AM'), findsOneWidget);
     expect(find.text('4.8 km'), findsOneWidget);
+    expect(find.text('64 km/h'), findsOneWidget);
+    expect(find.text('11:05'), findsOneWidget);
+    expect(find.text('Live GPS Active • ±8 m'), findsOneWidget);
     expect(find.text('Within speed limit • Safe driving'), findsOneWidget);
+    expect(find.textContaining('3.13421'), findsNothing);
 
-    // 2. Speed check zone ahead state
+    await tester.tap(find.text('Live GPS Active • ±8 m'));
+    await tester.pump();
+    expect(
+      find.text('3.13421, 101.68652 • ±8 m • Fused/Native GPS • Doppler speed'),
+      findsOneWidget,
+    );
+
+    // 2. Active sensitive zone state
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: TripProgressAlertSheet(
-            progress: makeProgress(
-              zone: const UpcomingSpeedZone(
-                name: 'Mid Valley School Zone',
-                limitKmh: 40,
-                distanceMeters: 400,
-                lat: 3.1168,
-                lng: 101.6774,
-                radiusMeters: 250,
-                isInside: false,
-              ),
-            ),
-            currentSpeedKmh: 52,
-            speedLimitKmh: 60,
+          body: LiveSpeedStatusSheet(
+            currentSpeedKmh: 35,
+            speedLimitKmh: 40,
             complianceState: ComplianceState.normal,
+            resolvedLimit: makeResolved(
+              limit: 40,
+              activeZoneLabel: 'Hospital Kuala Lumpur',
+            ),
+            distanceTraveledKm: 5.0,
+            maxSpeedKmh: 64,
+            tripDuration: const Duration(minutes: 12),
             violationsCount: 0,
+            gpsStatus: GpsTrackingStatus.active,
           ),
         ),
       ),
     );
 
-    expect(find.text('Speed check zone ahead in 400 m'), findsOneWidget);
+    expect(find.text('In Hospital Kuala Lumpur (40 km/h)'), findsOneWidget);
 
     // 3. Overspeed state
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: TripProgressAlertSheet(
-            progress: makeProgress(),
+          body: LiveSpeedStatusSheet(
             currentSpeedKmh: 76,
             speedLimitKmh: 60,
             complianceState: ComplianceState.overspeed,
             severity: Severity.danger,
+            resolvedLimit: makeResolved(limit: 60),
+            distanceTraveledKm: 5.2,
+            maxSpeedKmh: 76,
+            tripDuration: const Duration(minutes: 13),
             violationsCount: 1,
+            gpsStatus: GpsTrackingStatus.active,
           ),
         ),
       ),
@@ -207,13 +221,17 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: TripProgressAlertSheet(
-            progress: makeProgress(),
+          body: LiveSpeedStatusSheet(
             currentSpeedKmh: 74,
             speedLimitKmh: 60,
             complianceState: ComplianceState.approaching,
             isOverspeedAlert: false,
+            resolvedLimit: makeResolved(limit: 60),
+            distanceTraveledKm: 5.2,
+            maxSpeedKmh: 76,
+            tripDuration: const Duration(minutes: 13),
             violationsCount: 0,
+            gpsStatus: GpsTrackingStatus.active,
           ),
         ),
       ),
@@ -223,33 +241,7 @@ void main() {
     expect(find.text('Approaching 60 km/h limit • Drive carefully'), findsOneWidget);
   });
 
-  testWidgets('TopNavigationBanner displays LIVE GPS pill and invokes mode toggle',
-      (tester) async {
-    var toggled = 0;
-
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: TopNavigationBanner(
-            bus: sampleBus,
-            turnDirection: TurnDirection.straight,
-            distanceToNextMeters: 250,
-            roadName: 'Jalan Travers',
-            isDemoMode: false,
-            isSimulating: false,
-            onBack: () {},
-            onToggleSimulationMode: () => toggled++,
-          ),
-        ),
-      ),
-    );
-
-    expect(find.text('LIVE GPS'), findsOneWidget);
-    await tester.tap(find.text('LIVE GPS'));
-    expect(toggled, 1);
-  });
-
-  testWidgets('LiveBusChevronMarker renders directional puck without halo ring Container',
+  testWidgets('LiveBusChevronMarker renders directional puck cleanly',
       (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
@@ -262,42 +254,29 @@ void main() {
       ),
     );
 
-    // No circular halo Container around the chevron puck.
     expect(find.byType(Container), findsNothing);
     expect(find.byType(CustomPaint), findsWidgets);
   });
 
-  testWidgets('StartRouteMarker and EndpointRouteMarker render inside bounded marker boxes',
+  testWidgets('DestinationPinMarker renders inside bounded 156x58 marker box',
       (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
         home: Scaffold(
-          body: Column(
-            children: [
-              SizedBox(
-                width: 140,
-                height: 50,
-                child: Align(
-                  alignment: Alignment.bottomCenter,
-                  child: StartRouteMarker(label: 'Current Location'),
-                ),
-              ),
-              SizedBox(
-                width: 148,
-                height: 58,
-                child: Align(
-                  alignment: Alignment.bottomCenter,
-                  child: EndpointRouteMarker(label: 'TBS Kuala Lumpur'),
-                ),
-              ),
-            ],
+          body: SizedBox(
+            width: 156,
+            height: 58,
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              child: DestinationPinMarker(label: 'TBS Kuala Lumpur'),
+            ),
           ),
         ),
       ),
     );
 
-    expect(find.text('Current Location'), findsOneWidget);
     expect(find.text('TBS Kuala Lumpur'), findsOneWidget);
+    expect(find.byIcon(Icons.location_on_rounded), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

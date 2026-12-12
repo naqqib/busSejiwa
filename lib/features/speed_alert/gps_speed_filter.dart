@@ -38,10 +38,10 @@ class FilteredGpsSample {
 }
 
 /// Multi-stage GPS speed & noise filter:
-/// 1. Accuracy gate (`accuracyM <= 30 m`)
+/// 1. Accuracy gate (`accuracyM <= 60 m`, allowing `0.0` from emulators)
 /// 2. Haversine `Δdistance / Δtime` speed fallback when `speed <= 0`
 /// 3. Outlier & acceleration spike rejection (`> 160 km/h`, `> 15 km/h/s`)
-/// 4. Rolling average smoothing + `< 3 km/h` stationary deadzone
+/// 4. Rolling average smoothing + `< 3 km/h` stationary deadzone & timeout decay
 class GpsSpeedFilter {
   final double maxAccuracyMeters;
   final double maxAccelKmhPerSec;
@@ -50,10 +50,13 @@ class GpsSpeedFilter {
   final int smoothingWindowSize;
   final double minDeltaSec;
   final int baselineRecoveryRejects;
+  final Duration stationaryTimeout;
+  final double maxFallbackGapSec;
 
   double? _lastLat;
   double? _lastLng;
   DateTime? _lastTimestamp;
+  DateTime? _lastMovingTimestamp;
   double _lastAcceptedSpeedKmh = 0.0;
   final List<double> _speedWindow = [];
   int _consecutiveAccelRejects = 0;
@@ -62,19 +65,43 @@ class GpsSpeedFilter {
   double? _pendingJumpLng;
 
   GpsSpeedFilter({
-    this.maxAccuracyMeters = 30.0,
+    this.maxAccuracyMeters = 60.0,
     this.maxAccelKmhPerSec = 15.0,
     this.maxSpeedKmh = 160.0,
     this.deadzoneKmh = 3.0,
     this.smoothingWindowSize = 4,
     this.minDeltaSec = 0.25,
     this.baselineRecoveryRejects = 3,
+    this.stationaryTimeout = const Duration(seconds: 5),
+    this.maxFallbackGapSec = 30.0,
   });
+
+  DateTime? get lastFixTimestamp => _lastTimestamp;
 
   double get lastSmoothedSpeedKmh {
     if (_speedWindow.isEmpty) return 0.0;
     final avg = _speedWindow.reduce((a, b) => a + b) / _speedWindow.length;
     return avg < deadzoneKmh ? 0.0 : avg;
+  }
+
+  /// Decays speed smoothly to `0 km/h` when no movement or no fix arrives for
+  /// [stationaryTimeout]. Returns `true` when the displayed speed changed to `0`.
+  bool decayIfStationary(DateTime now) {
+    if (_lastTimestamp == null || lastSmoothedSpeedKmh == 0.0) return false;
+    final sinceLastFix = now.difference(_lastTimestamp!);
+    final sinceLastMoving = _lastMovingTimestamp != null
+        ? now.difference(_lastMovingTimestamp!)
+        : Duration.zero;
+    if (sinceLastFix >= stationaryTimeout ||
+        (_lastMovingTimestamp != null &&
+            sinceLastMoving >= stationaryTimeout)) {
+      _speedWindow.clear();
+      _lastAcceptedSpeedKmh = 0.0;
+      _lastMovingTimestamp = null;
+      _consecutiveAccelRejects = 0;
+      return true;
+    }
+    return false;
   }
 
   /// Evaluates a raw GPS observation and returns a [FilteredGpsSample].
@@ -88,7 +115,7 @@ class GpsSpeedFilter {
   }) {
     final currentSmoothed = lastSmoothedSpeedKmh;
 
-    // 1. Accuracy gate (accept 0.0 m from mock/emulator GPS, reject <0 or >30 m)
+    // 1. Accuracy gate (accept 0.0 m from mock/emulator GPS, reject <0 or >maxAccuracyMeters)
     if (!accuracyM.isFinite || accuracyM < 0 || accuracyM > maxAccuracyMeters) {
       return FilteredGpsSample(
         lat: lat,
@@ -132,22 +159,33 @@ class GpsSpeedFilter {
 
     final hasReportedSpeed =
         reportedSpeedMs != null && reportedSpeedMs.isFinite && reportedSpeedMs > 0;
+    final isLongFallbackGap =
+        !hasReportedSpeed && _lastTimestamp != null && dtSec > maxFallbackGapSec;
     final double candidateSpeedKmh;
     final bool usedFallbackSpeed;
     if (hasReportedSpeed) {
       candidateSpeedKmh = reportedSpeedMs * 3.6;
       usedFallbackSpeed = false;
-    } else if (_lastTimestamp != null) {
+    } else if (_lastTimestamp != null && !isLongFallbackGap) {
       candidateSpeedKmh = haversineSpeedKmh;
       usedFallbackSpeed = true;
     } else {
       candidateSpeedKmh = 0.0;
       usedFallbackSpeed = false;
+      if (isLongFallbackGap) {
+        _speedWindow.clear();
+        _lastMovingTimestamp = null;
+        _consecutiveAccelRejects = 0;
+        _consecutiveJumpRejects = 0;
+        _pendingJumpLat = null;
+        _pendingJumpLng = null;
+      }
     }
 
     // 4. Outlier spike rejection
-    if (candidateSpeedKmh > maxSpeedKmh ||
-        (_lastTimestamp != null && haversineSpeedKmh > maxSpeedKmh)) {
+    if (!isLongFallbackGap &&
+        (candidateSpeedKmh > maxSpeedKmh ||
+            (_lastTimestamp != null && haversineSpeedKmh > maxSpeedKmh))) {
       final isFallbackJump = usedFallbackSpeed ||
           (_lastTimestamp != null && haversineSpeedKmh > maxSpeedKmh);
       if (isFallbackJump &&
@@ -164,6 +202,7 @@ class GpsSpeedFilter {
           _lastLng = lng;
           _lastTimestamp = timestamp;
           _lastAcceptedSpeedKmh = 0.0;
+          _lastMovingTimestamp = null;
           _speedWindow
             ..clear()
             ..add(0.0);
@@ -204,7 +243,40 @@ class GpsSpeedFilter {
     _pendingJumpLat = null;
     _pendingJumpLng = null;
 
-    if (_lastTimestamp != null) {
+    // 4b. Stationary timeout flush: if the vehicle has remained below deadzone
+    // since >= stationaryTimeout after moving, drop lingering rolling average.
+    if (candidateSpeedKmh < deadzoneKmh &&
+        _lastMovingTimestamp != null &&
+        timestamp.difference(_lastMovingTimestamp!) >= stationaryTimeout) {
+      final resolvedHeading = _resolveHeading(
+        lat: lat,
+        lng: lng,
+        distMeters: distMeters,
+        reportedHeadingDeg: reportedHeadingDeg,
+      );
+      _speedWindow
+        ..clear()
+        ..add(0.0);
+      _lastLat = lat;
+      _lastLng = lng;
+      _lastTimestamp = timestamp;
+      _lastAcceptedSpeedKmh = 0.0;
+      _lastMovingTimestamp = null;
+      _consecutiveAccelRejects = 0;
+      return FilteredGpsSample(
+        lat: lat,
+        lng: lng,
+        timestamp: timestamp,
+        accuracyM: accuracyM,
+        rawSpeedKmh: candidateSpeedKmh,
+        smoothedSpeedKmh: 0.0,
+        headingDeg: resolvedHeading,
+        accepted: true,
+        usedFallbackSpeed: usedFallbackSpeed,
+      );
+    }
+
+    if (_lastTimestamp != null && !isLongFallbackGap) {
       final accel = (candidateSpeedKmh - _lastAcceptedSpeedKmh).abs() / dtSec;
       if (accel > maxAccelKmhPerSec) {
         _consecutiveAccelRejects++;
@@ -231,17 +303,12 @@ class GpsSpeedFilter {
     }
 
     // 5. Heading fallback
-    double? resolvedHeading;
-    if (reportedHeadingDeg != null &&
-        reportedHeadingDeg.isFinite &&
-        reportedHeadingDeg >= 0) {
-      resolvedHeading = reportedHeadingDeg % 360.0;
-    } else if (_lastTimestamp != null &&
-        _lastLat != null &&
-        _lastLng != null &&
-        distMeters >= 2.0) {
-      resolvedHeading = bearingDeg(_lastLat!, _lastLng!, lat, lng);
-    }
+    final resolvedHeading = _resolveHeading(
+      lat: lat,
+      lng: lng,
+      distMeters: distMeters,
+      reportedHeadingDeg: reportedHeadingDeg,
+    );
 
     // 6. Rolling average smoothing + stationary deadzone
     _speedWindow.add(candidateSpeedKmh);
@@ -255,6 +322,9 @@ class GpsSpeedFilter {
     _lastLng = lng;
     _lastTimestamp = timestamp;
     _lastAcceptedSpeedKmh = candidateSpeedKmh;
+    if (candidateSpeedKmh >= deadzoneKmh) {
+      _lastMovingTimestamp = timestamp;
+    }
 
     return FilteredGpsSample(
       lat: lat,
@@ -269,11 +339,32 @@ class GpsSpeedFilter {
     );
   }
 
+  double? _resolveHeading({
+    required double lat,
+    required double lng,
+    required double distMeters,
+    required double? reportedHeadingDeg,
+  }) {
+    if (reportedHeadingDeg != null &&
+        reportedHeadingDeg.isFinite &&
+        reportedHeadingDeg >= 0) {
+      return reportedHeadingDeg % 360.0;
+    }
+    if (_lastTimestamp != null &&
+        _lastLat != null &&
+        _lastLng != null &&
+        distMeters >= 2.0) {
+      return bearingDeg(_lastLat!, _lastLng!, lat, lng);
+    }
+    return null;
+  }
+
   /// Clears all filter history and rolling speed window.
   void reset() {
     _lastLat = null;
     _lastLng = null;
     _lastTimestamp = null;
+    _lastMovingTimestamp = null;
     _lastAcceptedSpeedKmh = 0.0;
     _speedWindow.clear();
     _consecutiveAccelRejects = 0;

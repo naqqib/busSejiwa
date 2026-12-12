@@ -5,7 +5,7 @@ void main() {
   group('GpsSpeedFilter', () {
     final t0 = DateTime(2026, 12, 11, 4, 0, 0);
 
-    test('rejects samples with poor accuracy (>30 m) without mutating state', () {
+    test('accepts accuracy 0.0 and <=60 m, rejects >60 m without mutating state', () {
       final filter = GpsSpeedFilter();
 
       final bad = filter.process(
@@ -19,44 +19,66 @@ void main() {
       expect(bad.rejectReason, GpsRejectReason.poorAccuracy);
       expect(bad.smoothedSpeedKmh, 0.0);
 
-      final good = filter.process(
+      final emulatorAcc = filter.process(
         lat: 3.1342,
         lng: 101.6865,
         timestamp: t0.add(const Duration(seconds: 1)),
-        accuracyM: 8.0,
+        accuracyM: 0.0,
         reportedSpeedMs: 10.0, // 36 km/h
       );
-      expect(good.accepted, isTrue);
-      expect(good.smoothedSpeedKmh, closeTo(36.0, 0.01));
+      expect(emulatorAcc.accepted, isTrue);
+      expect(emulatorAcc.smoothedSpeedKmh, closeTo(36.0, 0.01));
+
+      final borderline = filter.process(
+        lat: 3.1343,
+        lng: 101.6865,
+        timestamp: t0.add(const Duration(seconds: 2)),
+        accuracyM: 55.0,
+        reportedSpeedMs: 10.0, // 36 km/h
+      );
+      expect(borderline.accepted, isTrue);
+      expect(borderline.smoothedSpeedKmh, closeTo(36.0, 0.01));
     });
 
-    test('uses positive reportedSpeedMs and falls back to Haversine Δdistance/Δtime when <= 0', () {
+    test('uses positive Doppler reportedSpeedMs on real devices and falls back to Haversine Δdistance/Δtime on emulators', () {
       final filter = GpsSpeedFilter();
 
-      // First sample with speed = -1 (typical laptop browser)
+      // First sample with speed = -1 and accuracy = 0.0 (typical emulator / desktop)
       final s0 = filter.process(
         lat: 3.10000,
         lng: 101.60000,
         timestamp: t0,
-        accuracyM: 10.0,
+        accuracyM: 0.0,
         reportedSpeedMs: -1.0,
       );
       expect(s0.accepted, isTrue);
       expect(s0.smoothedSpeedKmh, 0.0);
       expect(s0.usedFallbackSpeed, isFalse);
 
-      // 10 seconds later, ~100 m north -> ~36 km/h (~10 m/s)
+      // 10 seconds later, ~100 m north -> ~36 km/h (~10 m/s) via coordinate delta
       final s1 = filter.process(
         lat: 3.10090,
         lng: 101.60000,
         timestamp: t0.add(const Duration(seconds: 10)),
-        accuracyM: 10.0,
+        accuracyM: 0.0,
         reportedSpeedMs: 0.0,
       );
       expect(s1.accepted, isTrue);
       expect(s1.usedFallbackSpeed, isTrue);
       expect(s1.rawSpeedKmh, inInclusiveRange(33.0, 39.0));
       expect(s1.smoothedSpeedKmh, inInclusiveRange(15.0, 22.0));
+
+      // Real-device Doppler fix (~54 km/h) overrides coordinate-delta fallback
+      final s2 = filter.process(
+        lat: 3.10105,
+        lng: 101.60000,
+        timestamp: t0.add(const Duration(seconds: 12)),
+        accuracyM: 8.0,
+        reportedSpeedMs: 15.0, // 54 km/h
+      );
+      expect(s2.accepted, isTrue);
+      expect(s2.usedFallbackSpeed, isFalse);
+      expect(s2.rawSpeedKmh, closeTo(54.0, 0.01));
     });
 
     test('rejects sudden 0 -> 74 km/h spike and speeds above 160 km/h', () {
@@ -171,17 +193,17 @@ void main() {
       expect(r3.smoothedSpeedKmh, closeTo(60.0, 0.01));
     });
 
-    test('filters simulated indoor stationary laptop Wi-Fi jitter to 0 km/h', () {
+    test('filters simulated indoor stationary Wi-Fi jitter to 0 km/h', () {
       final filter = GpsSpeedFilter();
 
-      // Mix of poor-accuracy Wi-Fi fixes (>30m) and small 1m jitter with speed=0
+      // Mix of poor-accuracy fixes (>60m) and small 1m jitter with speed=0
       final samples = [
         (lat: 5.41450, lng: 100.32970, acc: 120.0, speedMs: 20.5),
         (lat: 5.41450, lng: 100.32970, acc: 18.0, speedMs: 0.0),
         (lat: 5.41520, lng: 100.32970, acc: 85.0, speedMs: 25.0),
         (lat: 5.41451, lng: 100.32971, acc: 22.0, speedMs: -1.0),
         (lat: 5.41450, lng: 100.32970, acc: 20.0, speedMs: 0.0),
-        (lat: 5.41590, lng: 100.33020, acc: 15.0, speedMs: -1.0), // sudden 200m jump in 1s -> rejected
+        (lat: 5.41590, lng: 100.33020, acc: 15.0, speedMs: -1.0), // sudden 200m jump -> rejected
       ];
 
       for (var i = 0; i < samples.length; i++) {
@@ -241,6 +263,99 @@ void main() {
       expect(jump3.accepted, isTrue);
       expect(jump3.lat, 5.4145);
       expect(jump3.smoothedSpeedKmh, 0.0);
+    });
+
+    test('resets fallback speed to 0 on long gap without reported speed', () {
+      final filter = GpsSpeedFilter();
+
+      filter.process(
+        lat: 3.1342,
+        lng: 101.6865,
+        timestamp: t0,
+        accuracyM: 0.0,
+        reportedSpeedMs: 0.0,
+      );
+      // Moving slowly first
+      final moving = filter.process(
+        lat: 3.1343,
+        lng: 101.6865,
+        timestamp: t0.add(const Duration(seconds: 2)),
+        accuracyM: 0.0,
+        reportedSpeedMs: 0.0,
+      );
+      expect(moving.accepted, isTrue);
+      expect(moving.smoothedSpeedKmh, greaterThan(5.0));
+
+      // After >30s signal gap with no Doppler speed, treat as fresh baseline at 0 km/h
+      final reacquired = filter.process(
+        lat: 3.1400,
+        lng: 101.6900,
+        timestamp: t0.add(const Duration(seconds: 45)),
+        accuracyM: 0.0,
+        reportedSpeedMs: 0.0,
+      );
+      expect(reacquired.accepted, isTrue);
+      expect(reacquired.usedFallbackSpeed, isFalse);
+      expect(reacquired.smoothedSpeedKmh, 0.0);
+    });
+
+    test('resets speed to 0 via stationary timeout on silence and stationary fixes', () {
+      final filter = GpsSpeedFilter(
+        stationaryTimeout: const Duration(seconds: 5),
+      );
+
+      // Move smoothly at ~18 km/h -> ~28.8 km/h using gradual Doppler speeds
+      filter.process(
+        lat: 3.1000,
+        lng: 101.6000,
+        timestamp: t0,
+        accuracyM: 5.0,
+        reportedSpeedMs: 5.0, // 18 km/h
+      );
+      final cruise = filter.process(
+        lat: 3.1001,
+        lng: 101.6000,
+        timestamp: t0.add(const Duration(seconds: 2)),
+        accuracyM: 5.0,
+        reportedSpeedMs: 8.0, // 28.8 km/h
+      );
+      expect(cruise.smoothedSpeedKmh, greaterThan(20.0));
+
+      // Before 5 seconds of silence, decayIfStationary returns false
+      expect(filter.decayIfStationary(t0.add(const Duration(seconds: 5))), isFalse);
+      // At >= 5 seconds after last fix, decayIfStationary resets speed to 0
+      expect(filter.decayIfStationary(t0.add(const Duration(seconds: 7))), isTrue);
+      expect(filter.lastSmoothedSpeedKmh, 0.0);
+
+      // Case B: stationary incoming fixes after moving -> flush after 5s stationary
+      filter.reset();
+      filter.process(
+        lat: 3.1000,
+        lng: 101.6000,
+        timestamp: t0,
+        accuracyM: 5.0,
+        reportedSpeedMs: 5.0, // 18 km/h
+      );
+      final decelerated = filter.process(
+        lat: 3.10002,
+        lng: 101.6000,
+        timestamp: t0.add(const Duration(seconds: 2)),
+        accuracyM: 5.0,
+        reportedSpeedMs: 0.5, // 1.8 km/h, accel (18-1.8)/2 = 8.1 <= 15
+      );
+      expect(decelerated.accepted, isTrue);
+      expect(decelerated.smoothedSpeedKmh, greaterThan(3.0)); // rolling avg keeps > 3
+
+      // At t0 + 5s since lastMovingTimestamp (t0), stationary timeout flushes window
+      final stopped = filter.process(
+        lat: 3.10002,
+        lng: 101.6000,
+        timestamp: t0.add(const Duration(seconds: 5)),
+        accuracyM: 5.0,
+        reportedSpeedMs: 0.0,
+      );
+      expect(stopped.accepted, isTrue);
+      expect(stopped.smoothedSpeedKmh, 0.0);
     });
   });
 }
