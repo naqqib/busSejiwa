@@ -94,7 +94,7 @@ class _BrowseBusesSectionState extends State<BrowseBusesSection> {
             .where('busType', whereIn: ['express', 'charter'])
             .limit(limit);
       case 'City Bus':
-        return col.where('busType', isEqualTo: 'stage').limit(limit);
+        return col.orderBy('lastSeenAt', descending: true).limit(limit * 3);
       case 'Rapid Penang':
         return col
             .where('operatorId', isEqualTo: 'op_rapid_penang')
@@ -106,9 +106,7 @@ class _BrowseBusesSectionState extends State<BrowseBusesSection> {
             .where('operatorId', isEqualTo: 'op_mybas_johor')
             .limit(limit);
       default:
-        return col
-            .orderBy('lastSeenAt', descending: true)
-            .limit(limit); 
+        return col.orderBy('lastSeenAt', descending: true).limit(limit);
     }
   }
 
@@ -238,7 +236,15 @@ class _BrowseBusesSectionState extends State<BrowseBusesSection> {
               return const Text('Unable to load buses right now.');
             }
 
-            final buses = (snapshot.data?.docs ?? []).map(Bus.fromDoc).toList()
+            final rawDocs = snapshot.data?.docs ?? [];
+            final docs = _selected == 'City Bus'
+                ? rawDocs
+                      .where((d) => (d.data()['busType'] ?? '') == 'stage')
+                      .take(12)
+                      .toList()
+                : rawDocs;
+
+            final buses = docs.map(Bus.fromDoc).toList()
               ..sort((a, b) {
                 if (a.isActive != b.isActive) return a.isActive ? -1 : 1;
                 final aTime =
@@ -495,9 +501,17 @@ class _FleetStatusOverlayState extends State<_FleetStatusOverlay> {
                       );
                     }
 
-                    final allBuses = (snapshot.data?.docs ?? [])
-                        .map(Bus.fromDoc)
-                        .toList();
+                    final rawDocs = snapshot.data?.docs ?? [];
+                    final docs = _category == 'City Bus'
+                        ? rawDocs
+                              .where(
+                                (d) => (d.data()['busType'] ?? '') == 'stage',
+                              )
+                              .take(80)
+                              .toList()
+                        : rawDocs;
+
+                    final allBuses = docs.map(Bus.fromDoc).toList();
 
                     final activeBuses =
                         allBuses.where((b) => b.isActive).toList()..sort(

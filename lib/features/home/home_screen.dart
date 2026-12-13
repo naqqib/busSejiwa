@@ -10,7 +10,6 @@ import '../../core/services/auth_service.dart';
 import '../../core/services/firestore_service.dart';
 import '../../core/services/seed_data_service.dart';
 import '../../core/utils/app_transitions.dart';
-import '../auth/onboarding_screen.dart';
 import '../lookup/bus_profile_screen.dart';
 import '../lookup/bus_search_overlay.dart';
 import '../lookup/plate_lookup_screen.dart';

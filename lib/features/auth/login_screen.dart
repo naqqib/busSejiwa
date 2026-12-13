@@ -1,10 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+
 import '../../core/services/auth_service.dart';
 import 'register_screen.dart';
-import 'onboarding_screen.dart';
 import 'google_g_logo.dart';
-
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -94,19 +93,10 @@ class _LoginScreenState extends State<LoginScreen>
   Future<void> _onGoogleSignIn() async {
     setState(() => _loading = true);
     try {
-      final isNewUser = await _auth.signInWithGoogle();
+      await _auth.signInWithGoogle();
       if (!mounted) return;
 
-      if (isNewUser) {
-        // First-time Google user -> show Get Started tutorial
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(builder: (_) => const OnboardingScreen()),
-        );
-      } else {
-        // Returning user -> go straight to HomeScreen
-        Navigator.of(context).popUntil((route) => route.isFirst);
-      }
+      Navigator.of(context).popUntil((route) => route.isFirst);
     } on FirebaseAuthException catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
