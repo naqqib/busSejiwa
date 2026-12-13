@@ -96,13 +96,19 @@ class _BrowseBusesSectionState extends State<BrowseBusesSection> {
       case 'City Bus':
         return col.where('busType', isEqualTo: 'stage').limit(limit);
       case 'Rapid Penang':
-        return col.where('operatorId', isEqualTo: 'op_rapid_penang').limit(limit);
+        return col
+            .where('operatorId', isEqualTo: 'op_rapid_penang')
+            .limit(limit);
       case 'Rapid KL':
         return col.where('operatorId', isEqualTo: 'op_rapid_kl').limit(limit);
       case 'BAS.MY Johor':
-        return col.where('operatorId', isEqualTo: 'op_mybas_johor').limit(limit);
+        return col
+            .where('operatorId', isEqualTo: 'op_mybas_johor')
+            .limit(limit);
       default:
-        return col.limit(limit);
+        return col
+            .orderBy('lastSeenAt', descending: true)
+            .limit(limit); 
     }
   }
 
@@ -145,7 +151,10 @@ class _BrowseBusesSectionState extends State<BrowseBusesSection> {
               borderRadius: BorderRadius.circular(99),
               onTap: () => _openFleetStatusOverlay(context),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 6,
+                ),
                 decoration: BoxDecoration(
                   color: EmeraldPalette.deep,
                   borderRadius: BorderRadius.circular(99),
@@ -232,8 +241,10 @@ class _BrowseBusesSectionState extends State<BrowseBusesSection> {
             final buses = (snapshot.data?.docs ?? []).map(Bus.fromDoc).toList()
               ..sort((a, b) {
                 if (a.isActive != b.isActive) return a.isActive ? -1 : 1;
-                final aTime = a.lastSeenAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-                final bTime = b.lastSeenAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+                final aTime =
+                    a.lastSeenAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+                final bTime =
+                    b.lastSeenAt ?? DateTime.fromMillisecondsSinceEpoch(0);
                 return bTime.compareTo(aTime);
               });
 
@@ -488,17 +499,21 @@ class _FleetStatusOverlayState extends State<_FleetStatusOverlay> {
                         .map(Bus.fromDoc)
                         .toList();
 
-                    final activeBuses = allBuses.where((b) => b.isActive).toList()
-                      ..sort((a, b) => b.lastSeenAt!.compareTo(a.lastSeenAt!));
+                    final activeBuses =
+                        allBuses.where((b) => b.isActive).toList()..sort(
+                          (a, b) => b.lastSeenAt!.compareTo(a.lastSeenAt!),
+                        );
 
-                    final inactiveBuses = allBuses
-                        .where((b) => !b.isActive)
-                        .toList()
-                      ..sort((a, b) => a.plateNumber.compareTo(b.plateNumber));
+                    final inactiveBuses =
+                        allBuses.where((b) => !b.isActive).toList()..sort(
+                          (a, b) => a.plateNumber.compareTo(b.plateNumber),
+                        );
 
-                    final showActive = _statusFilter == _StatusFilter.all ||
+                    final showActive =
+                        _statusFilter == _StatusFilter.all ||
                         _statusFilter == _StatusFilter.active;
-                    final showInactive = _statusFilter == _StatusFilter.all ||
+                    final showInactive =
+                        _statusFilter == _StatusFilter.all ||
                         _statusFilter == _StatusFilter.inactive;
 
                     return RefreshIndicator(
@@ -532,13 +547,14 @@ class _FleetStatusOverlayState extends State<_FleetStatusOverlay> {
                                   const SizedBox(height: 8),
                                   if (activeBuses.isEmpty)
                                     const _EmptyStatusNotice(
-                                      message:
-                                          'No active buses reported in this category right now.',
+                                      message: 'No active buses reported in this category right now.',
                                     )
                                   else
                                     ...activeBuses.map(
                                       (bus) => Padding(
-                                        padding: const EdgeInsets.only(bottom: 10),
+                                        padding: const EdgeInsets.only(
+                                          bottom: 10,
+                                        ),
                                         child: _BusListTile(
                                           bus: bus,
                                           onTap: () => widget.onSelectBus(bus),
@@ -556,13 +572,14 @@ class _FleetStatusOverlayState extends State<_FleetStatusOverlay> {
                                   const SizedBox(height: 8),
                                   if (inactiveBuses.isEmpty)
                                     const _EmptyStatusNotice(
-                                      message:
-                                          'All buses in this category are currently active.',
+                                      message: 'All buses in this category are currently active.',
                                     )
                                   else
                                     ...inactiveBuses.map(
                                       (bus) => Padding(
-                                        padding: const EdgeInsets.only(bottom: 10),
+                                        padding: const EdgeInsets.only(
+                                          bottom: 10,
+                                        ),
                                         child: _BusListTile(
                                           bus: bus,
                                           onTap: () => widget.onSelectBus(bus),
@@ -625,8 +642,9 @@ class _BusListTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final active = bus.isActive;
-    final statusColor =
-        active ? EmeraldPalette.emerald : const Color(0xFF64748B);
+    final statusColor = active
+        ? EmeraldPalette.emerald
+        : const Color(0xFF64748B);
 
     return RepaintBoundary(
       child: InkWell(
@@ -659,7 +677,9 @@ class _BusListTile extends StatelessWidget {
                     ),
                     child: Icon(
                       Icons.directions_bus_rounded,
-                      color: active ? EmeraldPalette.teal : const Color(0xFF64748B),
+                      color: active
+                          ? EmeraldPalette.teal
+                          : const Color(0xFF64748B),
                       size: 20,
                     ),
                   ),
@@ -730,10 +750,7 @@ class _BusListTile extends StatelessWidget {
                   ],
                 ),
               ),
-              const Icon(
-                Icons.chevron_right_rounded,
-                color: Color(0xFF5F7A72),
-              ),
+              const Icon(Icons.chevron_right_rounded, color: Color(0xFF5F7A72)),
             ],
           ),
         ),
