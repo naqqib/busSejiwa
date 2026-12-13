@@ -9,6 +9,7 @@ import '../rating/score_explanation_screen.dart'; // Naqqib import for the score
 import '../rating/speed_severity.dart'; // naqqib: violation labels
 import '../rating/time_ago.dart'; // naqqib: "2 hours ago"
 import '../speed_alert/active_bus_session_controller.dart';
+import '../speed_alert/demo_simulation_session_controller.dart';
 import '../speed_alert/open_live_speed_button.dart';
 
 /// Displays the details, live safety rating, and recent violations of a bus.
@@ -22,9 +23,17 @@ class BusProfileScreen extends StatefulWidget {
 }
 
 class _BusProfileScreenState extends State<BusProfileScreen> {
+  final DemoSimulationSessionController _demoSession =
+      DemoSimulationSessionController.instance;
+  late final Future<List<Violation>> _firestoreViolationsFuture;
+
   @override
   void initState() {
     super.initState();
+    _firestoreViolationsFuture = FirestoreService().getViolationsForBus(
+      widget.bus.id,
+      limit: 5,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ActiveBusSessionController.instance.setActiveBus(widget.bus);
     });
@@ -114,16 +123,28 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
                     child: _buildRatingSection(widget.bus.id),
                   ),
                   const SizedBox(height: 18),
-                  if (widget.bus.lastSpeedKmh != null) ...[
-                    StaggeredEntrance(
-                      index: 2,
-                      child: _LiveTelemetryBanner(
-                        speedKmh: widget.bus.lastSpeedKmh!,
-                        lastSeenAt: widget.bus.lastSeenAt,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                  ],
+                  ListenableBuilder(
+                    listenable: _demoSession,
+                    builder: (context, _) {
+                      final demoSpeed =
+                          _demoSession.lastRecordedSpeedFor(widget.bus.id);
+                      final speed = demoSpeed ?? widget.bus.lastSpeedKmh;
+                      if (speed == null) return const SizedBox.shrink();
+                      final seenAt = demoSpeed != null
+                          ? _demoSession.lastRecordedSpeedAtFor(widget.bus.id)
+                          : widget.bus.lastSeenAt;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 16),
+                        child: StaggeredEntrance(
+                          index: 2,
+                          child: _LiveTelemetryBanner(
+                            speedKmh: speed,
+                            lastSeenAt: seenAt,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
                   StaggeredEntrance(index: 3, child: _buildDetailsCard()),
                   const SizedBox(height: 22),
 
@@ -131,7 +152,8 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
                   StreamBuilder<Rating?>(
                     stream: FirestoreService().streamRating(widget.bus.id),
                     builder: (context, snap) {
-                      final rating = snap.data;
+                      final rating = snap.data ??
+                          _demoSession.sessionRatingFor(widget.bus.id);
                       if (rating == null || rating.tripsCounted == 0) {
                         return const SizedBox.shrink();
                       }
@@ -481,7 +503,7 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
 
   Widget _buildViolationsSection(String busId) {
     return FutureBuilder<List<Violation>>(
-      future: FirestoreService().getViolationsForBus(busId, limit: 5),
+      future: _firestoreViolationsFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(
@@ -502,47 +524,56 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
           );
         }
 
-        // newest on top
-        final violations = [...(snapshot.data ?? <Violation>[])]
-          ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
+        return ValueListenableBuilder<int>(
+          valueListenable: _demoSession.violationsRevision,
+          builder: (context, _, _) {
+            // Merge ephemeral demo violations with persisted violations, newest first.
+            final demoViolations = _demoSession.violationsForBus(busId);
+            final seenIds = <String>{for (final v in demoViolations) v.id};
+            final persisted = (snapshot.data ?? const <Violation>[])
+                .where((v) => !seenIds.contains(v.id));
+            final violations = [...demoViolations, ...persisted]
+              ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
 
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Recent Violations',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w800,
-                color: EmeraldPalette.deep,
-              ),
-            ),
-            const SizedBox(height: 10),
-            if (violations.isEmpty)
-              _statusCard(
-                tintColor: EmeraldPalette.mint,
-                child: const Row(
-                  children: [
-                    Icon(
-                      Icons.check_circle_rounded,
-                      color: EmeraldPalette.emerald,
-                    ),
-                    SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        'No recent violations recorded for this bus.',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          color: EmeraldPalette.deep,
-                        ),
-                      ),
-                    ),
-                  ],
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Recent Violations',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: EmeraldPalette.deep,
+                  ),
                 ),
-              )
-            else
-              ...violations.map(_violationTile),
-          ],
+                const SizedBox(height: 10),
+                if (violations.isEmpty)
+                  _statusCard(
+                    tintColor: EmeraldPalette.mint,
+                    child: const Row(
+                      children: [
+                        Icon(
+                          Icons.check_circle_rounded,
+                          color: EmeraldPalette.emerald,
+                        ),
+                        SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            'No recent violations recorded for this bus.',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: EmeraldPalette.deep,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  ...violations.map(_violationTile),
+              ],
+            );
+          },
         );
       },
     );

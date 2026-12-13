@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 
+import 'destination_resolver.dart';
 import 'speed_zone.dart';
 
 /// Driving speed profile used in Simulation / Demo Mode.
@@ -253,7 +254,10 @@ class DemoRoadRouteGenerator {
   }
 
   /// Parses an OSRM `/route/v1/driving` JSON payload with `steps=true`.
-  static SimulatedRoadRoute? parseRouteResponse(Map<String, dynamic> data) {
+  static SimulatedRoadRoute? parseRouteResponse(
+    Map<String, dynamic> data, {
+    String? destinationLabelOverride,
+  }) {
     final routes = data['routes'];
     if (routes is! List || routes.isEmpty) return null;
     final first = routes.first;
@@ -339,8 +343,12 @@ class DemoRoadRouteGenerator {
     }
 
     final durationSeconds = (first['duration'] as num?)?.toDouble() ?? 0.0;
-    final destinationLabel = lastNamedStep ??
-        'Simulated Route (${(totalMeters / 1000.0).toStringAsFixed(1)} km)';
+    final cleanOverride = destinationLabelOverride?.trim();
+    final destinationLabel =
+        (cleanOverride != null && cleanOverride.isNotEmpty)
+            ? cleanOverride
+            : (lastNamedStep ??
+                'Simulated Route (${(totalMeters / 1000.0).toStringAsFixed(1)} km)');
 
     return SimulatedRoadRoute(
       points: points,
@@ -352,54 +360,147 @@ class DemoRoadRouteGenerator {
     );
   }
 
+  Future<SimulatedRoadRoute?> _fetchSingleRoute(
+    LatLng from,
+    LatLng to, {
+    String? destinationLabelOverride,
+    double minMeters = 100.0,
+    double? maxMeters,
+    int minPoints = 4,
+  }) async {
+    try {
+      final response = await _client
+          .get(
+            buildRouteUri(from, to),
+            headers: _isWeb
+                ? null
+                : const {
+                    'User-Agent': 'BusSejiwa/1.0 (com.group20.bussejiwa)',
+                    'Accept': 'application/json',
+                  },
+          )
+          .timeout(const Duration(seconds: 7));
+
+      if (response.statusCode == 200) {
+        final decoded = json.decode(response.body);
+        if (decoded is Map<String, dynamic>) {
+          final parsed = parseRouteResponse(
+            decoded,
+            destinationLabelOverride: destinationLabelOverride,
+          );
+          if (parsed != null &&
+              parsed.points.length >= minPoints &&
+              parsed.totalDistanceMeters >= minMeters &&
+              (maxMeters == null || parsed.totalDistanceMeters <= maxMeters)) {
+            return parsed;
+          }
+        }
+      }
+    } catch (_) {
+      // Gracefully return null so callers can try fallback bearings/origins.
+    }
+    return null;
+  }
+
   /// Queries OSRM for a real road-snapped route starting at [origin].
   ///
-  /// Rotates through 4 compass directions starting from `bearingVariant % 4`
-  /// so coastal or dead-end directions automatically try another reachable road.
-  /// Never returns a straight-line fallback.
+  /// When [destination] is provided, routes dynamically to [destination] from
+  /// [origin] first, then falls back to [fallbackOrigin] → [destination], or a
+  /// real-road approach to [destination]. Never returns a straight-line fallback.
   Future<DemoRouteResult> generateRouteFrom(
     LatLng origin, {
+    DestinationPin? destination,
+    LatLng? fallbackOrigin,
     int bearingVariant = 0,
   }) async {
     final totalBearings = _candidateBearings.length;
     final startIdx =
         ((bearingVariant % totalBearings) + totalBearings) % totalBearings;
 
+    if (destination != null) {
+      final destPoint = LatLng(destination.lat, destination.lng);
+      final directGap = haversineMeters(
+        origin.latitude,
+        origin.longitude,
+        destPoint.latitude,
+        destPoint.longitude,
+      );
+      if (directGap >= 150.0) {
+        final direct = await _fetchSingleRoute(
+          origin,
+          destPoint,
+          destinationLabelOverride: destination.label,
+          minMeters: 100.0,
+          minPoints: 2,
+        );
+        if (direct != null) {
+          return DemoRouteResult(route: direct);
+        }
+      }
+
+      if (fallbackOrigin != null) {
+        final fallbackGap = haversineMeters(
+          fallbackOrigin.latitude,
+          fallbackOrigin.longitude,
+          destPoint.latitude,
+          destPoint.longitude,
+        );
+        if (fallbackGap >= 150.0) {
+          final fromHub = await _fetchSingleRoute(
+            fallbackOrigin,
+            destPoint,
+            destinationLabelOverride: destination.label,
+            minMeters: 100.0,
+            minPoints: 2,
+          );
+          if (fromHub != null) {
+            return DemoRouteResult(route: fromHub);
+          }
+        }
+      }
+
+      for (var offset = 0; offset < totalBearings; offset++) {
+        final bearing = _candidateBearings[(startIdx + offset) % totalBearings];
+        final approachStart = destinationOffset(
+          destPoint,
+          distanceMeters: _defaultOffsetMeters,
+          bearingDeg: bearing,
+        );
+        final approach = await _fetchSingleRoute(
+          approachStart,
+          destPoint,
+          destinationLabelOverride: destination.label,
+          minMeters: 100.0,
+          minPoints: 2,
+        );
+        if (approach != null) {
+          return DemoRouteResult(route: approach);
+        }
+      }
+
+      return DemoRouteResult(
+        errorMessage:
+            'Unable to build road route to ${destination.label}. Check internet connection and tap Retry.',
+      );
+    }
+
     for (var offset = 0; offset < totalBearings; offset++) {
       final bearing = _candidateBearings[(startIdx + offset) % totalBearings];
-      final destination = destinationOffset(
+      final localDestination = destinationOffset(
         origin,
         distanceMeters: _defaultOffsetMeters,
         bearingDeg: bearing,
       );
 
-      try {
-        final response = await _client
-            .get(
-              buildRouteUri(origin, destination),
-              headers: _isWeb
-                  ? null
-                  : const {
-                      'User-Agent': 'BusSejiwa/1.0 (com.group20.bussejiwa)',
-                      'Accept': 'application/json',
-                    },
-            )
-            .timeout(const Duration(seconds: 7));
-
-        if (response.statusCode == 200) {
-          final decoded = json.decode(response.body);
-          if (decoded is Map<String, dynamic>) {
-            final parsed = parseRouteResponse(decoded);
-            if (parsed != null &&
-                parsed.points.length >= 4 &&
-                parsed.totalDistanceMeters >= 800.0 &&
-                parsed.totalDistanceMeters <= 12000.0) {
-              return DemoRouteResult(route: parsed);
-            }
-          }
-        }
-      } catch (_) {
-        // Try next compass direction; if all fail, return explicit error below.
+      final parsed = await _fetchSingleRoute(
+        origin,
+        localDestination,
+        minMeters: 800.0,
+        maxMeters: 12000.0,
+        minPoints: 4,
+      );
+      if (parsed != null) {
+        return DemoRouteResult(route: parsed);
       }
     }
 
@@ -407,6 +508,50 @@ class DemoRoadRouteGenerator {
       errorMessage:
           'Unable to build road route from your location. Check internet connection and tap Retry.',
     );
+  }
+
+  /// Computes the single streamlined Demo Mode speed (`km/h`) that smoothly
+  /// progresses through safe cruising, acceleration into a critical overspeed
+  /// burst (`>= 50%` over limit so [RatingEngine] deductions trigger naturally
+  /// under [RatingConfig.standard]), deceleration, and safe recovery cruising.
+  static double demoSpeedKmh({
+    required double effectiveLimitKmh,
+    required double progress,
+    required double elapsedSec,
+  }) {
+    final cruise = (effectiveLimitKmh - 6.0).clamp(25.0, 84.0).toDouble();
+    final peak =
+        math.max(effectiveLimitKmh * 1.56, effectiveLimitKmh + 32.0).clamp(0.0, 150.0).toDouble();
+    final ripple = math.sin(elapsedSec * 0.9) * 1.5;
+
+    final cycle = elapsedSec % 30.0;
+    final double baseTarget;
+    if (cycle < 7.0) {
+      baseTarget = (cruise + ripple).clamp(20.0, effectiveLimitKmh - 2.0).toDouble();
+    } else if (cycle < 11.0) {
+      final t = (cycle - 7.0) / 4.0;
+      baseTarget = cruise + (peak - cruise) * t;
+    } else if (cycle < 18.0) {
+      baseTarget = (peak + ripple * 0.6)
+          .clamp(effectiveLimitKmh * 1.52, 150.0)
+          .toDouble();
+    } else if (cycle < 22.0) {
+      final t = (cycle - 18.0) / 4.0;
+      baseTarget = peak - (peak - cruise) * t;
+    } else {
+      baseTarget = (cruise + ripple).clamp(20.0, effectiveLimitKmh - 2.0).toDouble();
+    }
+
+    var speed = baseTarget;
+    if (elapsedSec < 3.5) {
+      final ramp = (elapsedSec / 3.5).clamp(0.0, 1.0);
+      speed = 15.0 + (baseTarget - 15.0) * ramp;
+    }
+    if (progress > 0.94) {
+      final decel = ((1.0 - progress) / 0.06).clamp(0.0, 1.0);
+      speed = math.max(15.0, speed * (0.3 + 0.7 * decel));
+    }
+    return speed.clamp(0.0, 150.0).toDouble();
   }
 
   /// Computes a smooth simulated vehicle speed (`km/h`) for the current step.
@@ -438,6 +583,6 @@ class DemoRoadRouteGenerator {
       final decel = ((1.0 - progress) / 0.06).clamp(0.0, 1.0);
       speed = math.max(15.0, speed * (0.3 + 0.7 * decel));
     }
-    return speed.clamp(0.0, 140.0).toDouble();
+    return speed.clamp(0.0, 150.0).toDouble();
   }
 }

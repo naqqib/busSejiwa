@@ -1,4 +1,5 @@
 import 'package:bussejiwa/core/models/models.dart';
+import 'package:bussejiwa/features/rating/speed_severity.dart';
 import 'package:bussejiwa/features/speed_alert/speed_compliance_tracker.dart';
 import 'package:bussejiwa/features/speed_alert/speed_zone.dart';
 import 'package:bussejiwa/features/speed_alert/widgets/live_speed_hud_widgets.dart';
@@ -278,5 +279,56 @@ void main() {
     expect(find.text('TBS Kuala Lumpur'), findsOneWidget);
     expect(find.byIcon(Icons.location_on_rounded), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('FloatingSpeedHud ring color uses SpeedSeverity.color strictly',
+      (tester) async {
+    for (final sev in Severity.values) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: FloatingSpeedHud(
+              currentSpeedKmh: 90,
+              speedLimitKmh: 60,
+              complianceState: ComplianceState.overspeed,
+              severity: sev,
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+
+      final ring = tester.widget<AnimatedContainer>(
+        find.byType(AnimatedContainer).first,
+      );
+      final decoration = ring.decoration! as BoxDecoration;
+      expect(decoration.border!.top.color, SpeedSeverity.color(sev));
+    }
+  });
+
+  testWidgets('LiveSpeedStatusSheet renders live safetyScore and deduction delta badge when provided',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: LiveSpeedStatusSheet(
+            currentSpeedKmh: 96,
+            speedLimitKmh: 60,
+            complianceState: ComplianceState.overspeed,
+            severity: Severity.critical,
+            resolvedLimit: makeResolved(limit: 60),
+            distanceTraveledKm: 1.2,
+            maxSpeedKmh: 96,
+            tripDuration: const Duration(minutes: 2),
+            violationsCount: 1,
+            safetyScore: 80.5,
+            baselineSafetyScore: 94.0,
+            gpsStatus: GpsTrackingStatus.demoMode,
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Score 80.5 (-13.5)'), findsOneWidget);
   });
 }

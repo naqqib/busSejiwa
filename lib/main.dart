@@ -1,8 +1,10 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'core/services/seed_data_service.dart';
 import 'core/utils/app_transitions.dart';
 import 'features/auth/auth_gate.dart';
+import 'features/speed_alert/alert_feedback_service.dart';
 import 'firebase_options.dart';
 
 Future<void> main() async {
@@ -10,6 +12,8 @@ Future<void> main() async {
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
+  await AlertFeedbackService.initializeNotifications();
+  SeedDataService.scheduleDemoBaselineResetOnStartup();
   runApp(const BusSejiwaApp());
 }
 

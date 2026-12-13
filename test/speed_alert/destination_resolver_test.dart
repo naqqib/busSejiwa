@@ -25,6 +25,34 @@ void main() {
         'Amanjaya',
       );
       expect(
+        DestinationResolver.extractDestinationName(
+          'Penang Sentral → TBS Kuala Lumpur (PLUS Highway)',
+        ),
+        'TBS Kuala Lumpur',
+      );
+      expect(
+        DestinationResolver.extractDestinationName(
+          'Jertih → Tanjung Malim (East-West Highway)',
+        ),
+        'Tanjung Malim',
+      );
+      expect(
+        DestinationResolver.extractDestinationName(
+          'TBS Kuala Lumpur → Larkin Sentral (PLUS Highway)',
+        ),
+        'Larkin Sentral',
+      );
+      expect(
+        DestinationResolver.extractOriginName(
+          'Jertih → Tanjung Malim (East-West Highway)',
+        ),
+        'Jertih',
+      );
+      expect(
+        DestinationResolver.extractOriginName('Komtar Loop'),
+        isNull,
+      );
+      expect(
         DestinationResolver.extractDestinationName('Route 101'),
         isNull,
       );
@@ -36,6 +64,33 @@ void main() {
         DestinationResolver.extractDestinationName(null),
         isNull,
       );
+    });
+  });
+
+  group('DestinationResolver.resolveOriginForRoute & offline hubs', () {
+    test('resolves Tanjung Malim and Jertih hubs offline', () async {
+      var httpCalls = 0;
+      final resolver = DestinationResolver(
+        client: MockClient((_) async {
+          httpCalls++;
+          return http.Response('[]', 200);
+        }),
+      );
+
+      final dest = await resolver.resolveForRoute(
+        'Jertih → Tanjung Malim (East-West Highway)',
+      );
+      final origin = await resolver.resolveOriginForRoute(
+        'Jertih → Tanjung Malim (East-West Highway)',
+      );
+
+      expect(dest, isNotNull);
+      expect(dest!.label, 'Tanjung Malim');
+      expect(dest.lat, closeTo(3.6836, 0.001));
+      expect(origin, isNotNull);
+      expect(origin!.label, 'Jertih');
+      expect(origin.lat, closeTo(5.7366, 0.001));
+      expect(httpCalls, 0);
     });
   });
 

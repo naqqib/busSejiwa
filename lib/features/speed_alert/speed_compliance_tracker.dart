@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
 import '../../core/models/violation.dart';
+import '../rating/rating_config.dart';
+import '../rating/speed_severity.dart';
 import 'speed_zone.dart';
 
 /// Graduated live compliance state.
@@ -106,14 +108,13 @@ class SpeedComplianceTracker {
   int get harshEventCount => _harshEventCount;
 
   /// over limit = warning, 20%+ = danger, 50%+ = critical
-  /// (same as the rating)
-  static Severity severityFor(double speedKmh, double limitKmh) {
-    final excess = speedKmh - limitKmh;
-    final excessPct = limitKmh > 0 ? excess / limitKmh * 100.0 : 0.0;
-    if (excessPct >= 50) return Severity.critical;
-    if (excessPct >= 20) return Severity.danger;
-    return Severity.warning;
-  }
+  /// Delegates strictly to [SpeedSeverity.of] and [RatingConfig].
+  static Severity severityFor(
+    double speedKmh,
+    double limitKmh, {
+    RatingConfig config = RatingConfig.standard,
+  }) =>
+      SpeedSeverity.of(speedKmh, limitKmh: limitKmh, config: config);
 
   /// Processes one GPS observation against [resolvedLimit].
   ComplianceUpdate processSample({
@@ -233,6 +234,29 @@ class SpeedComplianceTracker {
     );
   }
 
+  /// Returns a non-mutating snapshot of the currently open overspeeding episode,
+  /// or `null` if no debounced speeding episode is active.
+  CompletedViolationEpisode? activeEpisodeSnapshot(DateTime now) {
+    final start = _epStart;
+    if (start == null) return null;
+    final rawDurationSec = math.max(0, now.difference(start).inSeconds);
+    if (_epMaxAlertedSeverity == null && rawDurationSec < minViolationSec) {
+      return null;
+    }
+    return CompletedViolationEpisode(
+      timestamp: start,
+      lat: _epPeakLat,
+      lng: _epPeakLng,
+      peakSpeedKmh: (_epPeakSpeed * 10).roundToDouble() / 10,
+      limitKmh: _epLimitAtPeak,
+      durationSec: math.max(rawDurationSec, minViolationSec),
+      severity: severityFor(_epPeakSpeed, _epLimitAtPeak),
+      roadName: _epRoadName,
+      highRiskZone: _epHighRisk,
+      roadClass: _epRoadClass,
+    );
+  }
+
   /// Closes any open overspeeding episode (e.g. when ending a trip).
   CompletedViolationEpisode? flush(DateTime now) => _closeEpisode(now);
 
@@ -251,10 +275,10 @@ class SpeedComplianceTracker {
 
   CompletedViolationEpisode? _closeEpisode(DateTime end) {
     if (_epStart == null) return null;
-    final durationSec = end.difference(_epStart!).inSeconds;
+    final durationSec = math.max(0, end.difference(_epStart!).inSeconds);
     CompletedViolationEpisode? completed;
 
-    if (durationSec >= minViolationSec) {
+    if (durationSec >= minViolationSec || _epMaxAlertedSeverity != null) {
       _violationCount++;
       completed = CompletedViolationEpisode(
         timestamp: _epStart!,
@@ -262,7 +286,7 @@ class SpeedComplianceTracker {
         lng: _epPeakLng,
         peakSpeedKmh: (_epPeakSpeed * 10).roundToDouble() / 10,
         limitKmh: _epLimitAtPeak,
-        durationSec: durationSec,
+        durationSec: math.max(durationSec, minViolationSec),
         severity: severityFor(_epPeakSpeed, _epLimitAtPeak),
         roadName: _epRoadName,
         highRiskZone: _epHighRisk,

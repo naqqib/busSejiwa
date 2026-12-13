@@ -14,7 +14,8 @@ import '../../core/services/firestore_service.dart';
 import '../lookup/qr_scan_screen.dart';
 import 'active_bus_session_controller.dart';
 import 'alert_feedback_service.dart';
-import 'demo_road_route_simulator.dart';
+import 'demo_bus_presets.dart';
+import 'demo_simulation_session_controller.dart';
 import 'destination_resolver.dart';
 import 'gps_speed_filter.dart';
 import 'local_zone_repository.dart';
@@ -27,7 +28,9 @@ import 'speed_zone.dart';
 import 'widgets/live_speed_hud_widgets.dart';
 
 class LiveSpeedScreen extends StatefulWidget {
-  const LiveSpeedScreen({super.key});
+  const LiveSpeedScreen({super.key, this.isActive = true});
+
+  final bool isActive;
 
   @override
   State<LiveSpeedScreen> createState() => _LiveSpeedScreenState();
@@ -39,7 +42,7 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
   // No marker is rendered until a real GPS position is acquired.
   static const LatLng _defaultMapBackdropCenter = LatLng(3.1390, 101.6869);
 
-  final AlertFeedbackService _feedbackService = AlertFeedbackService();
+  final AlertFeedbackService _feedbackService = AlertFeedbackService.instance;
   final OverpassService _overpassService = OverpassService();
   final SpeedAlertRepository _repository = SpeedAlertRepository();
   final LocalZoneRepository _zoneRepository = LocalZoneRepository();
@@ -53,29 +56,14 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
     maxAccuracyMeters: 60.0,
   );
   final DestinationResolver _destinationResolver = DestinationResolver();
-  final DemoRoadRouteGenerator _simRouteGenerator = DemoRoadRouteGenerator();
+  final DemoSimulationSessionController _demoSession =
+      DemoSimulationSessionController.instance;
   final ValueNotifier<int> _controlsSheetTick = ValueNotifier<int>(0);
   final MapController _mapController = MapController();
 
   StreamSubscription<Position>? _positionStream;
   Timer? _fusedFallbackTimer;
   Timer? _tripTickTimer;
-  Timer? _simPlaybackTimer;
-
-  SimulatedRoadRoute? _simulatedRoute;
-  SimulatedRouteSample? _simSample;
-  bool _isGeneratingSimRoute = false;
-  String? _simRouteError;
-  bool _isSimRunning = false;
-  bool _isSimPaused = false;
-  int _simRouteGeneration = 0;
-  int _simBearingVariant = 0;
-  double _simDistanceMeters = 0.0;
-  double _simElapsedSec = 0.0;
-  SimulationSpeedProfile _simProfile = SimulationSpeedProfile.moderate;
-  double _simPlaybackMultiplier = 1.0;
-  double? _manualDemoSpeedKmh;
-  DateTime? _lastSimPipelineAt;
 
   bool _isDemoMode = false;
   bool _followBus = true;
@@ -119,22 +107,88 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     ActiveBusSessionController.instance.addListener(_onActiveBusChanged);
+    _demoSession.addListener(_onDemoSessionChanged);
     _startTripTickTimer();
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      ActiveBusSessionController.instance.init().then((_) {
-        if (mounted) {
-          _startTrip();
+    if (widget.isActive) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.isActive) {
+          _activateMonitor();
         }
       });
-      _checkPermissionsAndStartGPS();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant LiveSpeedScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.isActive && widget.isActive) {
+      _activateMonitor();
+    } else if (oldWidget.isActive && !widget.isActive) {
+      _deactivateLiveGps();
+    }
+  }
+
+  void _activateMonitor() {
+    if (!mounted || !widget.isActive) return;
+    _demoSession.attachAlertFeedback(_feedbackService);
+    unawaited(_feedbackService.requestPermission());
+
+    ActiveBusSessionController.instance.init().then((_) {
+      if (!mounted || !widget.isActive) return;
+      final bus = ActiveBusSessionController.instance.activeBus;
+      if (bus != null && _demoSession.isDemoActiveForBus(bus.id)) {
+        setState(() {
+          _isDemoMode = true;
+          _activeBusId = bus.id;
+          _gpsStatus = GpsTrackingStatus.demoMode;
+        });
+        if (_demoSession.currentLocation != null) {
+          _safeMoveMap(_demoSession.currentLocation!, 16.0);
+        }
+        return;
+      }
+      final busChanged = bus != null && _activeBusId != bus.id;
+      _startTrip();
+      if (bus != null &&
+          !busChanged &&
+          !_isDemoMode &&
+          _positionStream == null) {
+        _checkPermissionsAndStartGPS();
+      }
     });
+  }
+
+  void _deactivateLiveGps() {
+    _demoSession.detachAlertFeedback(_feedbackService);
+    _fusedFallbackTimer?.cancel();
+    _fusedFallbackTimer = null;
+    _positionStream?.cancel();
+    _positionStream = null;
+    _gpsSessionId++;
+    if (!_isDemoMode) {
+      _feedbackService.stop();
+    }
+  }
+
+  void _onDemoSessionChanged() {
+    if (!mounted) return;
+    setState(() {});
+    _controlsSheetTick.value++;
+    if (widget.isActive &&
+        _isDemoMode &&
+        _followBus &&
+        _demoSession.currentLocation != null) {
+      _safeMoveMap(_demoSession.currentLocation!, 16.0);
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed &&
+        widget.isActive &&
         !_isDemoMode &&
+        ActiveBusSessionController.instance.activeBus != null &&
         (_gpsStatus == GpsTrackingStatus.locationDisabled ||
             _gpsStatus == GpsTrackingStatus.permissionRequired)) {
       _checkPermissionsAndStartGPS();
@@ -142,7 +196,7 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
   }
 
   void _onActiveBusChanged() {
-    if (!mounted) return;
+    if (!mounted || !widget.isActive) return;
     _startTrip();
   }
 
@@ -150,37 +204,43 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     ActiveBusSessionController.instance.removeListener(_onActiveBusChanged);
+    _demoSession.removeListener(_onDemoSessionChanged);
+    _demoSession.detachAlertFeedback(_feedbackService);
     _tripTickTimer?.cancel();
     _fusedFallbackTimer?.cancel();
-    _simPlaybackTimer?.cancel();
     _positionStream?.cancel();
     _controlsSheetTick.dispose();
 
-    final pending = _complianceTracker.flush(DateTime.now());
-    if (pending != null) {
-      _logCompletedEpisode(pending, updateUi: false);
+    // Keep persistent Demo Mode running across Back navigation; only flush Live GPS trips.
+    if (!_isDemoMode) {
+      final pending = _complianceTracker.flush(DateTime.now());
+      if (pending != null) {
+        _logCompletedEpisode(pending, updateUi: false);
+      }
+      if (_currentTripId != null) {
+        _repository.completeTrip(
+          _currentTripId!,
+          distanceKm: _complianceTracker.distanceKm,
+          maxSpeedKmh: _complianceTracker.maxSpeedKmh,
+          violationCount: _complianceTracker.violationCount,
+          harshEventCount: _complianceTracker.harshEventCount,
+        ).then((_) {
+          // trip saved, update the bus rating (naqqib)
+          final busId = _activeBusId;
+          if (busId != null && !_demoSession.hasSessionRatingFor(busId)) {
+            RatingService().refreshRating(busId);
+          }
+        });
+      }
+      _feedbackService.stop();
     }
-    if (_currentTripId != null && !_isDemoMode) {
-      _repository.completeTrip(
-        _currentTripId!,
-        distanceKm: _complianceTracker.distanceKm,
-        maxSpeedKmh: _complianceTracker.maxSpeedKmh,
-        violationCount: _complianceTracker.violationCount,
-        harshEventCount: _complianceTracker.harshEventCount,
-      ).then((_) {
-        // trip saved, update the bus rating (naqqib)
-        final busId = _activeBusId;
-        if (busId != null) RatingService().refreshRating(busId);
-      });
-    }
-    _feedbackService.stop();
     super.dispose();
   }
 
   void _startTripTickTimer() {
     _tripTickTimer?.cancel();
     _tripTickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted) return;
+      if (!mounted || !widget.isActive) return;
       final now = DateTime.now();
 
       var decayed = false;
@@ -222,7 +282,7 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
         if (decayed) {
           _currentSpeedKmh = 0.0;
         }
-        if (_tripStartedAt != null) {
+        if (!_isDemoMode && _tripStartedAt != null) {
           _tripDuration = now.difference(_tripStartedAt!);
         }
       });
@@ -234,11 +294,48 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
     final user = AuthService().currentUser;
     if (bus == null) return;
 
+    if (_demoSession.isDemoActiveForBus(bus.id)) {
+      if (!_isDemoMode && mounted) {
+        setState(() {
+          _isDemoMode = true;
+          _activeBusId = bus.id;
+          _gpsStatus = GpsTrackingStatus.demoMode;
+        });
+      }
+      return;
+    }
+
     if (_activeBusId != bus.id) {
+      final prevBusId = _activeBusId;
+      final prevTripId = _currentTripId;
+      if (prevBusId != null && prevTripId != null) {
+        final pending = _complianceTracker.flush(DateTime.now());
+        if (pending != null) {
+          _logCompletedEpisode(pending, updateUi: false);
+        }
+        _currentTripId = null;
+        if (!_isDemoMode) {
+          _repository
+              .completeTrip(
+            prevTripId,
+            distanceKm: _complianceTracker.distanceKm,
+            maxSpeedKmh: _complianceTracker.maxSpeedKmh,
+            violationCount: _complianceTracker.violationCount,
+            harshEventCount: _complianceTracker.harshEventCount,
+          )
+              .then((_) {
+            if (!_demoSession.hasSessionRatingFor(prevBusId)) {
+              RatingService().refreshRating(prevBusId);
+            }
+          });
+        }
+      }
+
       setState(() {
         _activeBusId = bus.id;
-        _tripStartedAt ??= DateTime.now();
-        _tripDuration = DateTime.now().difference(_tripStartedAt!);
+        _tripStartedAt = DateTime.now();
+        _tripDuration = Duration.zero;
+        _lastProgressSyncAt = null;
         _violationsThisTrip = 0;
         if (!_hasGpsFix && !_isDemoMode) {
           _currentRoadName = 'Searching for road...';
@@ -249,13 +346,19 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
       _overpassService.resetMatching(); // new trip, forget old road path
       _isOverspeedAlertActive = false;
       _recomputeResolvedLimit(bus.busType);
-      unawaited(_loadDestinationForBus(bus));
+      unawaited(
+        _loadDestinationForBus(bus).then((_) {
+          if (mounted && _isDemoMode) {
+            _startRoadSimulation();
+          }
+        }),
+      );
       if (!_isDemoMode && _positionStream == null) {
         _checkPermissionsAndStartGPS();
       }
     }
 
-    if (user != null && _currentTripId == null) {
+    if (!_isDemoMode && user != null && _currentTripId == null) {
       _currentTripId = await _repository.startTrip(bus.id, user.uid);
     }
   }
@@ -278,14 +381,6 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
       _lastValidRoadName = candidateName;
       _lastValidRoadPoint = _currentLocation;
       return candidateName;
-    }
-
-    if (_isDemoMode &&
-        _simSample?.roadName != null &&
-        _simSample!.roadName!.isNotEmpty) {
-      _lastValidRoadName = _simSample!.roadName;
-      _lastValidRoadPoint = _currentLocation;
-      return _simSample!.roadName!;
     }
 
     final loc = _currentLocation;
@@ -343,7 +438,12 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
   }
 
   Future<void> _checkPermissionsAndStartGPS() async {
-    if (_isDemoMode) return;
+    if (!mounted ||
+        !widget.isActive ||
+        _isDemoMode ||
+        ActiveBusSessionController.instance.activeBus == null) {
+      return;
+    }
     try {
       final serviceEnabled = await Geolocator.isLocationServiceEnabled();
       if (!serviceEnabled) {
@@ -582,6 +682,7 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
   }
 
   void _applyCachedLastKnownPosition(Position lastKnown) {
+    if (!lastKnown.latitude.isFinite || !lastKnown.longitude.isFinite) return;
     final target = LatLng(lastKnown.latitude, lastKnown.longitude);
     setState(() {
       _currentLocation ??= target;
@@ -620,7 +721,13 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
   }
 
   Future<void> _handleLivePosition(Position position) async {
-    if (!mounted || _isDemoMode) return;
+    if (!mounted ||
+        !widget.isActive ||
+        _isDemoMode ||
+        ActiveBusSessionController.instance.activeBus == null) {
+      return;
+    }
+    if (!position.latitude.isFinite || !position.longitude.isFinite) return;
 
     final filtered = _gpsFilter.process(
       lat: position.latitude,
@@ -756,15 +863,25 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
       _isOverspeedAlertActive = isDebouncedOverspeed;
     });
 
-    if (!suppressAudio && update.alertToTrigger != null) {
-      final zonePrefix = resolved.activeZoneLabel != null
-          ? '${resolved.activeZoneLabel}: '
-          : (resolved.isHighRiskZone ? 'High-risk road: ' : '');
-      _feedbackService.triggerAlert(
-        title: 'Speed Warning',
-        message:
-            '${zonePrefix}Speed limit ${resolved.effectiveLimitKmh.toInt()} km/h. Please slow down.',
-        isSevere: update.alertToTrigger == Severity.critical,
+    final activeBus = ActiveBusSessionController.instance.activeBus;
+    if (!suppressAudio &&
+        widget.isActive &&
+        activeBus != null &&
+        update.alertToTrigger != null) {
+      final plate = activeBus.plateNumber;
+      debugPrint(
+        '[LiveAlert] Speed violation triggered: bus=$plate severity=${update.alertToTrigger} speed=${update.smoothedSpeedKmh.toStringAsFixed(1)} limit=${resolved.effectiveLimitKmh.toStringAsFixed(0)} muted=${_feedbackService.isMuted}',
+      );
+      unawaited(
+        _feedbackService.triggerViolationAlert(
+          severity: update.alertToTrigger!,
+          busPlate: plate,
+          speedKmh: update.smoothedSpeedKmh,
+          limitKmh: resolved.effectiveLimitKmh,
+          roadName: displayRoadName,
+          zoneLabel: resolved.activeZoneLabel ??
+              (resolved.isHighRiskZone ? 'High-risk road' : null),
+        ),
       );
     }
 
@@ -848,10 +965,10 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
     return _defaultMapBackdropCenter;
   }
 
-  Future<void> _startRoadSimulation({bool newDirection = false}) async {
-    final gen = ++_simRouteGeneration;
-    _simPlaybackTimer?.cancel();
-    _simPlaybackTimer = null;
+  Future<void> _startRoadSimulation() async {
+    final activeBus = ActiveBusSessionController.instance.activeBus;
+    if (activeBus == null) return;
+
     _fusedFallbackTimer?.cancel();
     _fusedFallbackTimer = null;
     _positionStream?.cancel();
@@ -862,222 +979,34 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
 
     _gpsFilter.reset();
     _complianceTracker.reset();
-    _lastRoadData = null;
-    _lastValidRoadName = null;
-    _lastValidRoadPoint = null;
-    _lastSimPipelineAt = null;
-    if (newDirection) {
-      _simBearingVariant = (_simBearingVariant + 1) % 4;
-    }
+    _currentTripId = null;
 
     setState(() {
       _isDemoMode = true;
+      _activeBusId = activeBus.id;
       _gpsStatus = GpsTrackingStatus.demoMode;
       _gpsErrorMessage = null;
-      _isGeneratingSimRoute = true;
-      _simRouteError = null;
-      _simulatedRoute = null;
-      _simSample = null;
-      _isSimRunning = false;
-      _isSimPaused = false;
-      _simDistanceMeters = 0.0;
-      _simElapsedSec = 0.0;
-      _currentSpeedKmh = 0.0;
-      _currentSeverity = null;
-      _complianceState = ComplianceState.normal;
-      _isOverspeedAlertActive = false;
-      _violationsThisTrip = 0;
-      _tripStartedAt = DateTime.now();
-      _tripDuration = Duration.zero;
-      _gpsDetailNote = 'Locating current position...';
-    });
-    _controlsSheetTick.value++;
-
-    final origin = await _resolveSimulationOrigin();
-    if (!mounted || !_isDemoMode || gen != _simRouteGeneration) return;
-
-    setState(() {
-      _currentLocation = origin;
-      _gpsDetailNote = 'Building road route from your location...';
-    });
-    if (_followBus) {
-      _safeMoveMap(origin, 15.5);
-    }
-    _controlsSheetTick.value++;
-
-    final result = await _simRouteGenerator.generateRouteFrom(
-      origin,
-      bearingVariant: _simBearingVariant,
-    );
-    if (!mounted || !_isDemoMode || gen != _simRouteGeneration) return;
-
-    if (!result.isSuccess || result.route == null) {
-      setState(() {
-        _isGeneratingSimRoute = false;
-        _simRouteError = result.errorMessage ??
-            'Unable to build road route from your location.';
-        _gpsDetailNote = 'Route generation failed';
-      });
-      _controlsSheetTick.value++;
-      return;
-    }
-
-    final route = result.route!;
-    final initialSample = route.sampleAtDistance(0.0);
-    setState(() {
-      _simulatedRoute = route;
-      _simSample = initialSample;
-      _isGeneratingSimRoute = false;
-      _simRouteError = null;
-      _isSimRunning = true;
-      _isSimPaused = false;
-      _currentLocation = initialSample.position;
-      _currentHeadingDeg = initialSample.headingDeg;
-      _currentRoadName = initialSample.roadName ?? 'Local Road';
       _followBus = true;
-      _gpsDetailNote =
-          'Road Simulation • ${(route.totalDistanceMeters / 1000.0).toStringAsFixed(1)} km';
     });
     _controlsSheetTick.value++;
 
-    _safeMoveMap(initialSample.position, 16.0);
-    unawaited(_runSimulationPipelineStep(initialSample, 0.0));
-    _startSimPlaybackTimer();
-  }
-
-  void _startSimPlaybackTimer() {
-    _simPlaybackTimer?.cancel();
-    _simPlaybackTimer = Timer.periodic(
-      const Duration(milliseconds: 200),
-      (_) {
-        if (!mounted ||
-            !_isDemoMode ||
-            !_isSimRunning ||
-            _isSimPaused ||
-            _simulatedRoute == null) {
-          return;
-        }
-
-        final route = _simulatedRoute!;
-        final dtSimSec = 0.2 * _simPlaybackMultiplier;
-        final currentProgress = route.totalDistanceMeters <= 0
-            ? 1.0
-            : (_simDistanceMeters / route.totalDistanceMeters).clamp(0.0, 1.0);
-        final speedKmh = _manualDemoSpeedKmh ??
-            DemoRoadRouteGenerator.targetSpeedKmh(
-              profile: _simProfile,
-              effectiveLimitKmh: _currentLimitKmh,
-              progress: currentProgress,
-              elapsedSec: _simElapsedSec,
-            );
-
-        _simElapsedSec += dtSimSec;
-        _simDistanceMeters += (speedKmh / 3.6) * dtSimSec;
-
-        if (_simDistanceMeters >= route.totalDistanceMeters) {
-          final endSample = route.sampleAtDistance(route.totalDistanceMeters);
-          _simPlaybackTimer?.cancel();
-          _simPlaybackTimer = null;
-          _complianceTracker.flush(DateTime.now());
-          setState(() {
-            _simDistanceMeters = route.totalDistanceMeters;
-            _simSample = endSample;
-            _isSimRunning = false;
-            _isSimPaused = false;
-            _currentLocation = endSample.position;
-            _currentHeadingDeg = endSample.headingDeg;
-            _currentSpeedKmh = 0.0;
-            _currentRoadName = endSample.roadName ?? _currentRoadName;
-            _gpsDetailNote = 'Simulation complete';
-          });
-          _controlsSheetTick.value++;
-          unawaited(_runSimulationPipelineStep(endSample, 0.0));
-          return;
-        }
-
-        final sample = route.sampleAtDistance(_simDistanceMeters);
-        final stepRoadName = sample.roadName;
-        final nextDisplayRoad = (stepRoadName != null && stepRoadName.isNotEmpty)
-            ? stepRoadName
-            : _currentRoadName;
-
-        setState(() {
-          _simSample = sample;
-          _currentLocation = sample.position;
-          _currentHeadingDeg = sample.headingDeg;
-          _currentSpeedKmh = speedKmh;
-          _currentRoadName = nextDisplayRoad;
-        });
-
-        if (_followBus) {
-          _safeMoveMap(sample.position, 16.0);
-        }
-
-        final now = DateTime.now();
-        if (_lastSimPipelineAt == null ||
-            now.difference(_lastSimPipelineAt!) >=
-                const Duration(seconds: 1)) {
-          _lastSimPipelineAt = now;
-          unawaited(_runSimulationPipelineStep(sample, speedKmh));
-        }
-      },
+    await _demoSession.startSimulation(
+      bus: activeBus,
+      resolveFallbackOrigin: _resolveSimulationOrigin,
+      existingDestinationPin: _destinationPin,
     );
-  }
-
-  Future<void> _runSimulationPipelineStep(
-    SimulatedRouteSample sample,
-    double speedKmh,
-  ) async {
-    if (!mounted || !_isDemoMode) return;
-
-    final busType =
-        ActiveBusSessionController.instance.activeBus?.busType ?? BusType.express;
-
-    final roadData = await _overpassService.getRoadData(
-      sample.position.latitude,
-      sample.position.longitude,
-      headingDeg: sample.headingDeg,
-    );
-    if (!mounted || !_isDemoMode) return;
-
-    if (roadData != null) {
-      _lastRoadData = roadData;
+    if (mounted && _isDemoMode && _followBus && _demoSession.currentLocation != null) {
+      _safeMoveMap(_demoSession.currentLocation!, 16.0);
     }
-
-    final resolved = _resolver.resolve(
-      busType: busType,
-      lat: sample.position.latitude,
-      lng: sample.position.longitude,
-      roadData: _lastRoadData,
-      manualOverrideKmh: _manualLimitOverride,
-    );
-
-    _evaluateCompliance(
-      lat: sample.position.latitude,
-      lng: sample.position.longitude,
-      speedKmh: speedKmh,
-      resolved: resolved,
-      timestamp: DateTime.now(),
-    );
   }
 
   void _pauseOrResumeRoadSimulation() {
-    if (!_isDemoMode) {
-      unawaited(_startRoadSimulation());
-      return;
-    }
-    if (_simulatedRoute == null || !_isSimRunning) {
-      unawaited(_startRoadSimulation());
-      return;
-    }
-    if (_isSimPaused) {
-      setState(() => _isSimPaused = false);
-      _startSimPlaybackTimer();
-    } else {
-      _simPlaybackTimer?.cancel();
-      _simPlaybackTimer = null;
-      setState(() => _isSimPaused = true);
-    }
+    final activeBus = ActiveBusSessionController.instance.activeBus;
+    if (activeBus == null) return;
+    _demoSession.pauseOrResume(
+      bus: activeBus,
+      resolveFallbackOrigin: _resolveSimulationOrigin,
+    );
     _controlsSheetTick.value++;
   }
 
@@ -1086,24 +1015,12 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
     if (enableDemo) {
       unawaited(_startRoadSimulation());
     } else {
-      _simPlaybackTimer?.cancel();
-      _simPlaybackTimer = null;
-      _simRouteGeneration++;
+      _demoSession.stopSimulation();
       _gpsFilter.reset();
       _complianceTracker.reset();
       _overpassService.clearCache();
       setState(() {
         _isDemoMode = false;
-        _simulatedRoute = null;
-        _simSample = null;
-        _isGeneratingSimRoute = false;
-        _simRouteError = null;
-        _isSimRunning = false;
-        _isSimPaused = false;
-        _simDistanceMeters = 0.0;
-        _simElapsedSec = 0.0;
-        _manualDemoSpeedKmh = null;
-        _lastSimPipelineAt = null;
         _lastRoadData = null;
         _lastValidRoadName = null;
         _lastValidRoadPoint = null;
@@ -1133,7 +1050,7 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
   }
 
   List<_ZoneOverlayData> _collectVisibleZones() {
-    final anchor = _currentLocation;
+    final anchor = _isDemoMode ? _demoSession.currentLocation : _currentLocation;
     if (anchor == null) return const [];
 
     final zones = <_ZoneOverlayData>[];
@@ -1166,7 +1083,8 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
       ));
     }
 
-    for (final poi in _lastRoadData?.nearbyPois ?? const <OsmPoi>[]) {
+    final roadData = _isDemoMode ? _demoSession.lastRoadData : _lastRoadData;
+    for (final poi in roadData?.nearbyPois ?? const <OsmPoi>[]) {
       if (isNearExisting(poi.lat, poi.lng)) continue;
       final sz = poi.toSpeedZone();
       final dist = haversineMeters(
@@ -1303,9 +1221,9 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                 runSpacing: 12,
                 alignment: WrapAlignment.center,
                 children: [
-                  _DemoChip(plate: 'PEA 4821'),
-                  _DemoChip(plate: 'JTR 9012'),
-                  _DemoChip(plate: 'WXY 3345'),
+                  _DemoChip(plate: 'WXY 1234'),
+                  _DemoChip(plate: 'PNQ 5678'),
+                  _DemoChip(plate: 'JDT 9012'),
                 ],
               ),
             ],
@@ -1317,9 +1235,44 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
 
   Widget _buildLiveSpeedMonitor(BuildContext context, Bus bus) {
     final visibleZones = _collectVisibleZones();
-    final isOverspeed = _isOverspeedAlertActive;
+    final simulatedRoute = _demoSession.simulatedRoute;
+    final simSample = _demoSession.simSample;
+    final effectiveLocation =
+        _isDemoMode ? _demoSession.currentLocation : _currentLocation;
+    final effectiveDestination =
+        _isDemoMode ? _demoSession.destinationPin : _destinationPin;
+    final effectiveSpeedKmh =
+        _isDemoMode ? _demoSession.currentSpeedKmh : _currentSpeedKmh;
+    final effectiveLimitKmh =
+        _isDemoMode ? _demoSession.currentLimitKmh : _currentLimitKmh;
+    final effectiveHeadingDeg =
+        _isDemoMode ? _demoSession.currentHeadingDeg : _currentHeadingDeg;
+    final effectiveRoadName =
+        _isDemoMode ? _demoSession.currentRoadName : _currentRoadName;
+    final effectiveSeverity =
+        _isDemoMode ? _demoSession.currentSeverity : _currentSeverity;
+    final effectiveCompliance =
+        _isDemoMode ? _demoSession.complianceState : _complianceState;
+    final isOverspeed = _isDemoMode
+        ? _demoSession.isOverspeedAlertActive
+        : _isOverspeedAlertActive;
+    final effectiveResolvedLimit =
+        _isDemoMode ? _demoSession.resolvedLimit : _resolvedLimit;
+    final effectiveDistanceKm = _isDemoMode
+        ? _demoSession.distanceTraveledKm
+        : _complianceTracker.distanceKm;
+    final effectiveMaxSpeed =
+        _isDemoMode ? _demoSession.maxSpeedKmh : _complianceTracker.maxSpeedKmh;
+    final effectiveDuration =
+        _isDemoMode ? _demoSession.tripDuration : _tripDuration;
+    final effectiveViolationsCount =
+        _isDemoMode ? _demoSession.violationsThisTrip : _violationsThisTrip;
+    final effectiveAccuracyM = _isDemoMode ? null : _lastAccuracyM;
+    final effectiveDetailNote =
+        _isDemoMode ? _demoSession.detailNote : _gpsDetailNote;
+
     final topInset = MediaQuery.paddingOf(context).top;
-    final mapInitialCenter = _currentLocation ?? _defaultMapBackdropCenter;
+    final mapInitialCenter = effectiveLocation ?? _defaultMapBackdropCenter;
     final showActionBanner = !_isDemoMode &&
         (_gpsStatus == GpsTrackingStatus.locationDisabled ||
             _gpsStatus == GpsTrackingStatus.permissionRequired);
@@ -1347,13 +1300,16 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                     }
                   },
                   onLongPress: (_, latLng) {
-                    setState(() {
-                      _destinationPin = DestinationPin(
-                        label: 'Pinned Destination',
-                        lat: latLng.latitude,
-                        lng: latLng.longitude,
-                      );
-                    });
+                    final customPin = DestinationPin(
+                      label: 'Pinned Destination',
+                      lat: latLng.latitude,
+                      lng: latLng.longitude,
+                    );
+                    if (_isDemoMode) {
+                      _demoSession.setCustomDestinationPin(customPin);
+                    } else {
+                      setState(() => _destinationPin = customPin);
+                    }
                   },
                 ),
                 children: [
@@ -1363,21 +1319,21 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                     userAgentPackageName: 'com.group20.bussejiwa',
                   ),
                   if (_isDemoMode &&
-                      _simulatedRoute != null &&
-                      _simSample != null)
+                      simulatedRoute != null &&
+                      simSample != null)
                     PolylineLayer(
                       polylines: [
-                        if (_simSample!.traveledPoints.length >= 2)
+                        if (simSample.traveledPoints.length >= 2)
                           Polyline(
-                            points: _simSample!.traveledPoints,
+                            points: simSample.traveledPoints,
                             strokeWidth: 6.0,
                             color: const Color(0xFF94A3B8),
                             borderStrokeWidth: 1.5,
                             borderColor: const Color(0xFF64748B),
                           ),
-                        if (_simSample!.remainingPoints.length >= 2)
+                        if (simSample.remainingPoints.length >= 2)
                           Polyline(
-                            points: _simSample!.remainingPoints,
+                            points: simSample.remainingPoints,
                             strokeWidth: 7.5,
                             color: const Color(0xFF4F46E5),
                             borderStrokeWidth: 2.5,
@@ -1387,13 +1343,13 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                     ),
                   CircleLayer(
                     circles: [
-                      if (_currentLocation != null &&
-                          _lastAccuracyM != null &&
-                          _lastAccuracyM! > 0 &&
-                          _lastAccuracyM!.isFinite)
+                      if (effectiveLocation != null &&
+                          effectiveAccuracyM != null &&
+                          effectiveAccuracyM > 0 &&
+                          effectiveAccuracyM.isFinite)
                         CircleMarker(
-                          point: _currentLocation!,
-                          radius: _lastAccuracyM!.clamp(5.0, 120.0),
+                          point: effectiveLocation,
+                          radius: effectiveAccuracyM.clamp(5.0, 120.0),
                           useRadiusInMeter: true,
                           color:
                               const Color(0xFF06B6D4).withValues(alpha: 0.10),
@@ -1401,56 +1357,58 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                               const Color(0xFF06B6D4).withValues(alpha: 0.35),
                           borderStrokeWidth: 1.5,
                         ),
-                      for (final z in visibleZones)
-                        CircleMarker(
-                          point: LatLng(z.lat, z.lng),
-                          radius: z.radiusMeters,
-                          useRadiusInMeter: true,
-                          color: (z.isInside
-                                  ? const Color(0xFFF59E0B)
-                                  : const Color(0xFF38BDF8))
-                              .withValues(alpha: z.isInside ? 0.18 : 0.12),
-                          borderColor: (z.isInside
-                                  ? const Color(0xFFD97706)
-                                  : const Color(0xFF0284C7))
-                              .withValues(alpha: z.isInside ? 0.72 : 0.42),
-                          borderStrokeWidth: z.isInside ? 2.0 : 1.5,
-                        ),
+                      if (_isDemoMode)
+                        for (final z in visibleZones)
+                          CircleMarker(
+                            point: LatLng(z.lat, z.lng),
+                            radius: z.radiusMeters,
+                            useRadiusInMeter: true,
+                            color: (z.isInside
+                                    ? const Color(0xFFF59E0B)
+                                    : const Color(0xFF38BDF8))
+                                .withValues(alpha: z.isInside ? 0.18 : 0.12),
+                            borderColor: (z.isInside
+                                    ? const Color(0xFFD97706)
+                                    : const Color(0xFF0284C7))
+                                .withValues(alpha: z.isInside ? 0.72 : 0.42),
+                            borderStrokeWidth: z.isInside ? 2.0 : 1.5,
+                          ),
                     ],
                   ),
                   MarkerLayer(
                     markers: [
-                      for (final z in visibleZones)
-                        Marker(
-                          point: LatLng(z.lat, z.lng),
-                          width: 66,
-                          height: 30,
-                          child: Center(
-                            child: SpeedZonePinMarker(
-                              limitKmh: z.limitKmh,
-                              zoneType: z.zoneType,
-                              isHighlighted: z.isInside,
+                      if (_isDemoMode)
+                        for (final z in visibleZones)
+                          Marker(
+                            point: LatLng(z.lat, z.lng),
+                            width: 66,
+                            height: 30,
+                            child: Center(
+                              child: SpeedZonePinMarker(
+                                limitKmh: z.limitKmh,
+                                zoneType: z.zoneType,
+                                isHighlighted: z.isInside,
+                              ),
                             ),
                           ),
-                        ),
-                      if (_isDemoMode && _simulatedRoute != null)
+                      if (_isDemoMode && simulatedRoute != null)
                         Marker(
-                          point: _simulatedRoute!.points.last,
+                          point: simulatedRoute.points.last,
                           width: 156,
                           height: 58,
                           alignment: Alignment.topCenter,
                           child: Align(
                             alignment: Alignment.bottomCenter,
                             child: DestinationPinMarker(
-                              label: _simulatedRoute!.destinationLabel,
+                              label: simulatedRoute.destinationLabel,
                             ),
                           ),
                         )
-                      else if (!_isDemoMode && _destinationPin != null)
+                      else if (!_isDemoMode && effectiveDestination != null)
                         Marker(
                           point: LatLng(
-                            _destinationPin!.lat,
-                            _destinationPin!.lng,
+                            effectiveDestination.lat,
+                            effectiveDestination.lng,
                           ),
                           width: 156,
                           height: 58,
@@ -1458,29 +1416,29 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                           child: Align(
                             alignment: Alignment.bottomCenter,
                             child: DestinationPinMarker(
-                              label: _destinationPin!.label,
+                              label: effectiveDestination.label,
                             ),
                           ),
                         ),
-                      if (_currentLocation != null) ...[
+                      if (effectiveLocation != null) ...[
                         Marker(
-                          point: _currentLocation!,
+                          point: effectiveLocation,
                           width: 170,
                           height: 36,
                           alignment: Alignment.bottomCenter,
                           child: Padding(
                             padding: const EdgeInsets.only(top: 10),
                             child: Center(
-                              child: MapRoadPillBadge(text: _currentRoadName),
+                              child: MapRoadPillBadge(text: effectiveRoadName),
                             ),
                           ),
                         ),
                         Marker(
-                          point: _currentLocation!,
+                          point: effectiveLocation,
                           width: 52,
                           height: 52,
                           child: LiveBusChevronMarker(
-                            headingDeg: _currentHeadingDeg,
+                            headingDeg: effectiveHeadingDeg,
                             isOverspeed: isOverspeed,
                           ),
                         ),
@@ -1501,9 +1459,9 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                 children: [
                   LiveMonitorHeader(
                     bus: bus,
-                    roadName: _currentRoadName,
-                    limitRuleSubtitle: _resolvedLimit?.reason ??
-                        'Limit ${_currentLimitKmh.round()} km/h',
+                    roadName: effectiveRoadName,
+                    limitRuleSubtitle: effectiveResolvedLimit?.reason ??
+                        'Limit ${effectiveLimitKmh.round()} km/h',
                     gpsStatus: _gpsStatus,
                     onBack: () => Navigator.pop(context),
                     onSwitchBus: () => Navigator.pop(context),
@@ -1511,7 +1469,8 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                   ),
                   if (showActionBanner) _buildGpsActionBanner(),
                   if (_isDemoMode &&
-                      (_isGeneratingSimRoute || _simRouteError != null))
+                      (_demoSession.isGeneratingRoute ||
+                          _demoSession.routeError != null))
                     _buildSimulationBanner(),
                 ],
               ),
@@ -1527,8 +1486,8 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                 isDemoMode: _isDemoMode,
                 onRecenter: () {
                   setState(() => _followBus = true);
-                  if (_currentLocation != null) {
-                    _safeMoveMap(_currentLocation!, 16.0);
+                  if (effectiveLocation != null) {
+                    _safeMoveMap(effectiveLocation, 16.0);
                   }
                   if (!_isDemoMode) {
                     _checkPermissionsAndStartGPS();
@@ -1557,31 +1516,35 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                     child: Padding(
                       padding: const EdgeInsets.only(left: 14, bottom: 12),
                       child: FloatingSpeedHud(
-                        currentSpeedKmh: _currentSpeedKmh,
-                        speedLimitKmh: _currentLimitKmh,
-                        complianceState: _complianceState,
-                        severity: _currentSeverity,
-                        isOverspeedAlert: _isOverspeedAlertActive,
+                        currentSpeedKmh: effectiveSpeedKmh,
+                        speedLimitKmh: effectiveLimitKmh,
+                        complianceState: effectiveCompliance,
+                        severity: effectiveSeverity,
+                        isOverspeedAlert: isOverspeed,
                         onSpeedLimitTap: () => _showControlsSheet(context),
                       ),
                     ),
                   ),
                   LiveSpeedStatusSheet(
-                    currentSpeedKmh: _currentSpeedKmh,
-                    speedLimitKmh: _currentLimitKmh,
-                    complianceState: _complianceState,
-                    severity: _currentSeverity,
-                    isOverspeedAlert: _isOverspeedAlertActive,
-                    resolvedLimit: _resolvedLimit,
-                    distanceTraveledKm: _complianceTracker.distanceKm,
-                    maxSpeedKmh: _complianceTracker.maxSpeedKmh,
-                    tripDuration: _tripDuration,
-                    violationsCount: _violationsThisTrip,
+                    currentSpeedKmh: effectiveSpeedKmh,
+                    speedLimitKmh: effectiveLimitKmh,
+                    complianceState: effectiveCompliance,
+                    severity: effectiveSeverity,
+                    isOverspeedAlert: isOverspeed,
+                    resolvedLimit: effectiveResolvedLimit,
+                    distanceTraveledKm: effectiveDistanceKm,
+                    maxSpeedKmh: effectiveMaxSpeed,
+                    tripDuration: effectiveDuration,
+                    violationsCount: effectiveViolationsCount,
+                    safetyScore: _isDemoMode ? _demoSession.liveScore : null,
+                    baselineSafetyScore: _isDemoMode
+                        ? _demoSession.initialBaselineScore
+                        : null,
                     gpsStatus: _gpsStatus,
-                    latitude: _currentLocation?.latitude,
-                    longitude: _currentLocation?.longitude,
-                    accuracyMeters: _lastAccuracyM,
-                    gpsDetailNote: _gpsDetailNote,
+                    latitude: effectiveLocation?.latitude,
+                    longitude: effectiveLocation?.longitude,
+                    accuracyMeters: effectiveAccuracyM,
+                    gpsDetailNote: effectiveDetailNote,
                   ),
                 ],
               ),
@@ -1647,7 +1610,7 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
   }
 
   Widget _buildSimulationBanner() {
-    if (_isGeneratingSimRoute) {
+    if (_demoSession.isGeneratingRoute) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
         child: Material(
@@ -1702,7 +1665,8 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  _simRouteError ?? 'Unable to build simulated road route.',
+                  _demoSession.routeError ??
+                      'Unable to build simulated road route.',
                   style: const TextStyle(
                     color: Color(0xFF7F1D1D),
                     fontSize: 12,
@@ -1711,7 +1675,7 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                 ),
               ),
               TextButton(
-                onPressed: () => _startRoadSimulation(newDirection: true),
+                onPressed: _startRoadSimulation,
                 child: const Text('Retry'),
               ),
               TextButton(
@@ -1744,15 +1708,28 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                   setModalState(() {});
                 }
 
-                final coordText = _currentLocation != null
-                    ? '${_currentLocation!.latitude.toStringAsFixed(5)}, ${_currentLocation!.longitude.toStringAsFixed(5)}'
+                final activeLocation = _isDemoMode
+                    ? _demoSession.currentLocation
+                    : _currentLocation;
+                final coordText = activeLocation != null
+                    ? '${activeLocation.latitude.toStringAsFixed(5)}, ${activeLocation.longitude.toStringAsFixed(5)}'
                     : 'Waiting for first fix';
-                final accText =
-                    _lastAccuracyM != null && _lastAccuracyM!.isFinite
-                        ? '±${_lastAccuracyM!.round()} m'
-                        : '—';
-                final effectiveDisplaySpeed =
-                    _manualDemoSpeedKmh ?? _currentSpeedKmh;
+                final accText = !_isDemoMode &&
+                        _lastAccuracyM != null &&
+                        _lastAccuracyM!.isFinite
+                    ? '±${_lastAccuracyM!.round()} m'
+                    : '—';
+                final activeDetailNote =
+                    _isDemoMode ? _demoSession.detailNote : _gpsDetailNote;
+                final activeDestination =
+                    _isDemoMode ? _demoSession.destinationPin : _destinationPin;
+                final effectiveDisplaySpeed = _isDemoMode
+                    ? (_demoSession.manualSpeedKmh ??
+                        _demoSession.currentSpeedKmh)
+                    : _currentSpeedKmh;
+                final activeLimitOverride = _isDemoMode
+                    ? _demoSession.manualLimitOverride
+                    : _manualLimitOverride;
 
                 return DraggableScrollableSheet(
                   expand: false,
@@ -1829,10 +1806,10 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                                   fontFeatures: [FontFeature.tabularFigures()],
                                 ),
                               ),
-                              if (_gpsDetailNote != null) ...[
+                              if (activeDetailNote != null) ...[
                                 const SizedBox(height: 2),
                                 Text(
-                                  _gpsDetailNote!,
+                                  activeDetailNote,
                                   style: const TextStyle(
                                     fontSize: 11.5,
                                     color: Color(0xFF64748B),
@@ -1844,7 +1821,7 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      'Destination: ${_destinationPin?.label ?? 'None (long-press map to pin)'}',
+                                      'Destination: ${activeDestination?.label ?? 'None (long-press map to pin)'}',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
@@ -1854,7 +1831,7 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                                       ),
                                     ),
                                   ),
-                                  if (_destinationPin != null)
+                                  if (activeDestination != null)
                                     TextButton(
                                       style: TextButton.styleFrom(
                                         padding: const EdgeInsets.symmetric(
@@ -1865,7 +1842,15 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                                             MaterialTapTargetSize.shrinkWrap,
                                       ),
                                       onPressed: () {
-                                        refreshBoth(() => _destinationPin = null);
+                                        if (_isDemoMode) {
+                                          _demoSession
+                                              .setCustomDestinationPin(null);
+                                          setModalState(() {});
+                                        } else {
+                                          refreshBoth(
+                                            () => _destinationPin = null,
+                                          );
+                                        }
                                       },
                                       child: const Text('Clear'),
                                     )
@@ -1924,7 +1909,7 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                             ),
                           ),
                           subtitle: const Text(
-                            'Builds a real-road route from your current GPS • OFF resumes Live GPS',
+                            'Simulates the active bus route & live speed alerts • OFF resumes Live GPS',
                             style: TextStyle(fontSize: 12),
                           ),
                           value: _isDemoMode,
@@ -1935,8 +1920,59 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                         ),
 
                         if (_isDemoMode) ...[
+                          if (_demoSession.liveScore != null) ...[
+                            const SizedBox(height: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF1F5F9),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      'Live Demo Score: ${_demoSession.liveScore!.toStringAsFixed(1)} / 100',
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: Color(0xFF0F172A),
+                                        fontFeatures: [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  TextButton(
+                                    style: TextButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                      ),
+                                      minimumSize: const Size(0, 26),
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    onPressed: () {
+                                      final activeBus =
+                                          ActiveBusSessionController
+                                              .instance.activeBus;
+                                      if (activeBus == null) return;
+                                      unawaited(
+                                        _demoSession.resetBusDemoData(activeBus),
+                                      );
+                                      setModalState(() {});
+                                    },
+                                    child: const Text('Reset Score'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                           const SizedBox(height: 8),
-                          if (_isGeneratingSimRoute)
+                          if (_demoSession.isGeneratingRoute)
                             const Padding(
                               padding: EdgeInsets.symmetric(vertical: 8),
                               child: Row(
@@ -1962,11 +1998,11 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                                 ],
                               ),
                             )
-                          else if (_simRouteError != null)
+                          else if (_demoSession.routeError != null)
                             Padding(
                               padding: const EdgeInsets.only(bottom: 8),
                               child: Text(
-                                _simRouteError!,
+                                _demoSession.routeError!,
                                 style: const TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w600,
@@ -1989,19 +2025,23 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                                     ),
                                   ),
                                   icon: Icon(
-                                    (_isSimRunning && !_isSimPaused)
+                                    (_demoSession.isRunning &&
+                                            !_demoSession.isPaused)
                                         ? Icons.pause_rounded
                                         : Icons.play_arrow_rounded,
                                   ),
                                   label: Text(
-                                    (_isSimRunning && !_isSimPaused)
+                                    (_demoSession.isRunning &&
+                                            !_demoSession.isPaused)
                                         ? 'Pause'
-                                        : (_isSimPaused ? 'Resume' : 'Start'),
+                                        : (_demoSession.isPaused
+                                            ? 'Resume'
+                                            : 'Start'),
                                     style: const TextStyle(
                                       fontWeight: FontWeight.w700,
                                     ),
                                   ),
-                                  onPressed: _isGeneratingSimRoute
+                                  onPressed: _demoSession.isGeneratingRoute
                                       ? null
                                       : () {
                                           _pauseOrResumeRoadSimulation();
@@ -2013,67 +2053,13 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                               OutlinedButton.icon(
                                 icon: const Icon(Icons.replay_rounded, size: 18),
                                 label: const Text('Restart'),
-                                onPressed: _isGeneratingSimRoute
+                                onPressed: _demoSession.isGeneratingRoute
                                     ? null
                                     : () {
                                         _startRoadSimulation();
                                         setModalState(() {});
                                       },
                               ),
-                              const SizedBox(width: 8),
-                              OutlinedButton.icon(
-                                icon: const Icon(Icons.alt_route_rounded, size: 18),
-                                label: const Text('New Route'),
-                                onPressed: _isGeneratingSimRoute
-                                    ? null
-                                    : () {
-                                        _startRoadSimulation(newDirection: true);
-                                        setModalState(() {});
-                                      },
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 14),
-                          const Text(
-                            'Driving Profile & Playback Speed',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFF334155),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 6,
-                            children: [
-                              for (final profile
-                                  in SimulationSpeedProfile.values)
-                                ChoiceChip(
-                                  label: Text(profile.label),
-                                  selected: _manualDemoSpeedKmh == null &&
-                                      _simProfile == profile,
-                                  onSelected: (selected) {
-                                    if (selected) {
-                                      refreshBoth(() {
-                                        _simProfile = profile;
-                                        _manualDemoSpeedKmh = null;
-                                      });
-                                    }
-                                  },
-                                ),
-                              for (final mult in const [1.0, 2.0, 4.0])
-                                ChoiceChip(
-                                  label: Text('${mult.toInt()}x'),
-                                  selected: _simPlaybackMultiplier == mult,
-                                  onSelected: (selected) {
-                                    if (selected) {
-                                      refreshBoth(
-                                        () => _simPlaybackMultiplier = mult,
-                                      );
-                                    }
-                                  },
-                                ),
                             ],
                           ),
                           const SizedBox(height: 12),
@@ -2090,7 +2076,7 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                               ),
                               Row(
                                 children: [
-                                  if (_manualDemoSpeedKmh != null)
+                                  if (_demoSession.manualSpeedKmh != null)
                                     TextButton(
                                       style: TextButton.styleFrom(
                                         padding: const EdgeInsets.symmetric(
@@ -2101,9 +2087,9 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                                             MaterialTapTargetSize.shrinkWrap,
                                       ),
                                       onPressed: () {
-                                        refreshBoth(
-                                          () => _manualDemoSpeedKmh = null,
-                                        );
+                                        _demoSession
+                                            .setManualSpeedOverride(null);
+                                        setModalState(() {});
                                       },
                                       child: const Text('Auto'),
                                     ),
@@ -2120,57 +2106,24 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                             ],
                           ),
                           Slider(
-                            value: effectiveDisplaySpeed.clamp(0.0, 120.0),
+                            value: effectiveDisplaySpeed.clamp(0.0, 150.0),
                             min: 0,
-                            max: 120,
-                            divisions: 120,
+                            max: 150,
+                            divisions: 150,
                             label: effectiveDisplaySpeed.round().toString(),
                             onChanged: (val) {
-                              final loc = _currentLocation ??
-                                  _defaultMapBackdropCenter;
-                              final busType = ActiveBusSessionController
-                                      .instance.activeBus?.busType ??
-                                  BusType.express;
-                              final resolved = _resolver.resolve(
-                                busType: busType,
-                                lat: loc.latitude,
-                                lng: loc.longitude,
-                                roadData: _lastRoadData,
-                                manualOverrideKmh: _manualLimitOverride,
-                              );
-                              refreshBoth(() {
-                                _manualDemoSpeedKmh = val;
-                                _currentSpeedKmh = val;
-                              });
-                              _evaluateCompliance(
-                                lat: loc.latitude,
-                                lng: loc.longitude,
-                                speedKmh: val,
-                                resolved: resolved,
-                                skipSmoothing: true,
+                              _demoSession.setManualSpeedOverride(
+                                val,
                                 suppressAudio: true,
                               );
+                              setModalState(() {});
                             },
                             onChangeEnd: (val) {
-                              final loc = _currentLocation ??
-                                  _defaultMapBackdropCenter;
-                              final busType = ActiveBusSessionController
-                                      .instance.activeBus?.busType ??
-                                  BusType.express;
-                              final resolved = _resolver.resolve(
-                                busType: busType,
-                                lat: loc.latitude,
-                                lng: loc.longitude,
-                                roadData: _lastRoadData,
-                                manualOverrideKmh: _manualLimitOverride,
+                              _demoSession.setManualSpeedOverride(
+                                val,
+                                forceRatingSync: true,
                               );
-                              _evaluateCompliance(
-                                lat: loc.latitude,
-                                lng: loc.longitude,
-                                speedKmh: val,
-                                resolved: resolved,
-                                skipSmoothing: true,
-                              );
+                              setModalState(() {});
                             },
                           ),
                         ],
@@ -2190,14 +2143,18 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                           children: [
                             ChoiceChip(
                               label: const Text('Auto'),
-                              selected: _manualLimitOverride == null,
+                              selected: activeLimitOverride == null,
                               onSelected: (val) {
                                 if (val) {
-                                  _manualLimitOverride = null;
-                                  final busType = ActiveBusSessionController
-                                          .instance.activeBus?.busType ??
-                                      BusType.express;
-                                  _recomputeResolvedLimit(busType);
+                                  if (_isDemoMode) {
+                                    _demoSession.setManualLimitOverride(null);
+                                  } else {
+                                    _manualLimitOverride = null;
+                                    final busType = ActiveBusSessionController
+                                            .instance.activeBus?.busType ??
+                                        BusType.express;
+                                    _recomputeResolvedLimit(busType);
+                                  }
                                   setModalState(() {});
                                 }
                               },
@@ -2205,29 +2162,33 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                             ...[30.0, 50.0, 60.0, 70.0, 80.0, 90.0].map((limit) {
                               return ChoiceChip(
                                 label: Text(limit.toStringAsFixed(0)),
-                                selected: _manualLimitOverride == limit,
+                                selected: activeLimitOverride == limit,
                                 onSelected: (val) {
                                   if (val) {
-                                    _manualLimitOverride = limit;
-                                    final loc = _currentLocation ??
-                                        _defaultMapBackdropCenter;
-                                    final busType = ActiveBusSessionController
-                                            .instance.activeBus?.busType ??
-                                        BusType.express;
-                                    final resolved = _resolver.resolve(
-                                      busType: busType,
-                                      lat: loc.latitude,
-                                      lng: loc.longitude,
-                                      roadData: _lastRoadData,
-                                      manualOverrideKmh: _manualLimitOverride,
-                                    );
-                                    _evaluateCompliance(
-                                      lat: loc.latitude,
-                                      lng: loc.longitude,
-                                      speedKmh: _currentSpeedKmh,
-                                      resolved: resolved,
-                                      skipSmoothing: true,
-                                    );
+                                    if (_isDemoMode) {
+                                      _demoSession.setManualLimitOverride(limit);
+                                    } else {
+                                      _manualLimitOverride = limit;
+                                      final loc = _currentLocation ??
+                                          _defaultMapBackdropCenter;
+                                      final busType = ActiveBusSessionController
+                                              .instance.activeBus?.busType ??
+                                          BusType.express;
+                                      final resolved = _resolver.resolve(
+                                        busType: busType,
+                                        lat: loc.latitude,
+                                        lng: loc.longitude,
+                                        roadData: _lastRoadData,
+                                        manualOverrideKmh: _manualLimitOverride,
+                                      );
+                                      _evaluateCompliance(
+                                        lat: loc.latitude,
+                                        lng: loc.longitude,
+                                        speedKmh: _currentSpeedKmh,
+                                        resolved: resolved,
+                                        skipSmoothing: true,
+                                      );
+                                    }
                                     setModalState(() {});
                                   }
                                 },
@@ -2283,7 +2244,11 @@ class _DemoChip extends StatelessWidget {
       side: BorderSide.none,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       onPressed: () async {
-        final bus = await FirestoreService().getBusByPlate(plate);
+        Bus? bus;
+        try {
+          bus = await FirestoreService().getBusByPlate(plate);
+        } catch (_) {}
+        bus ??= FeaturedDemoBuses.byPlate(plate)?.toFallbackBus();
         if (bus != null && context.mounted) {
           ActiveBusSessionController.instance.setActiveBus(bus);
         }

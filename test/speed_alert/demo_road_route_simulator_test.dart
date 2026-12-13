@@ -1,6 +1,10 @@
 import 'dart:convert';
 
+import 'package:bussejiwa/core/models/violation.dart';
+import 'package:bussejiwa/features/rating/rating_engine.dart';
 import 'package:bussejiwa/features/speed_alert/demo_road_route_simulator.dart';
+import 'package:bussejiwa/features/speed_alert/destination_resolver.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -183,6 +187,106 @@ void main() {
       expect(result.errorMessage, isNotNull);
       expect(result.errorMessage, contains('Unable to build road route'));
     });
+
+    test('routes directly from origin to assigned destination even for >12 km intercity bus routes', () async {
+      final calls = <Uri>[];
+      const busDest = DestinationPin(
+        label: 'TBS Kuala Lumpur',
+        lat: 3.0772,
+        lng: 101.7114,
+      );
+      const klOrigin = LatLng(3.2500, 101.6500);
+
+      final generator = DemoRoadRouteGenerator(
+        client: MockClient((request) async {
+          calls.add(request.url);
+          return http.Response(
+            json.encode(
+              buildSampleOsrmPayload(
+                coords: const [
+                  [101.6500, 3.2500],
+                  [101.6700, 3.1900],
+                  [101.6900, 3.1300],
+                  [101.7114, 3.0772], // > 20 km total route
+                ],
+                step1Name: 'PLUS Highway',
+                step2Name: 'MRR2',
+              ),
+            ),
+            200,
+          );
+        }),
+      );
+
+      final result = await generator.generateRouteFrom(
+        klOrigin,
+        destination: busDest,
+      );
+      expect(calls.length, 1);
+      expect(
+        calls.first.path,
+        contains(
+          '/route/v1/driving/${klOrigin.longitude},${klOrigin.latitude};'
+          '${busDest.lng},${busDest.lat}',
+        ),
+      );
+      expect(result.isSuccess, isTrue);
+      expect(result.route!.totalDistanceMeters, greaterThan(12000.0));
+      expect(result.route!.destinationLabel, 'TBS Kuala Lumpur');
+      expect(result.route!.points.last.latitude, closeTo(busDest.lat, 1e-6));
+    });
+
+    test('falls back to fallbackOrigin -> destination when origin -> destination returns no road route', () async {
+      final calls = <Uri>[];
+      const overseasEmulatorGps = LatLng(37.4220, -122.0840);
+      const klSentralFallback = LatLng(3.1342, 101.6865);
+      const tbsDest = DestinationPin(
+        label: 'TBS Kuala Lumpur',
+        lat: 3.0772,
+        lng: 101.7114,
+      );
+
+      final generator = DemoRoadRouteGenerator(
+        client: MockClient((request) async {
+          calls.add(request.url);
+          if (calls.length == 1) {
+            return http.Response('{"code":"NoRoute","routes":[]}', 400);
+          }
+          return http.Response(
+            json.encode(
+              buildSampleOsrmPayload(
+                coords: const [
+                  [101.6865, 3.1342],
+                  [101.6950, 3.1150],
+                  [101.7114, 3.0772],
+                ],
+                step1Name: 'Jalan Syed Putra',
+                step2Name: 'Salak Expressway',
+              ),
+            ),
+            200,
+          );
+        }),
+      );
+
+      final result = await generator.generateRouteFrom(
+        overseasEmulatorGps,
+        destination: tbsDest,
+        fallbackOrigin: klSentralFallback,
+      );
+
+      expect(calls.length, 2);
+      expect(
+        calls[1].path,
+        contains(
+          '/route/v1/driving/${klSentralFallback.longitude},${klSentralFallback.latitude};'
+          '${tbsDest.lng},${tbsDest.lat}',
+        ),
+      );
+      expect(result.isSuccess, isTrue);
+      expect(result.route!.destinationLabel, 'TBS Kuala Lumpur');
+      expect(result.route!.points.first.latitude, closeTo(klSentralFallback.latitude, 1e-6));
+    });
   });
 
   group('DemoRoadRouteGenerator.targetSpeedKmh', () {
@@ -218,6 +322,64 @@ void main() {
         elapsedSec: 10.0,
       );
       expect(overspeed, closeTo(78.0, 0.01));
+    });
+  });
+
+  group('DemoRoadRouteGenerator.demoSpeedKmh', () {
+    test('progresses smoothly through cruise, ramp up, critical overspeed (>= 50%), ramp down, and recovery', () {
+      const engine = RatingEngine();
+      for (final limit in [50.0, 60.0, 80.0, 90.0]) {
+        final cruise = DemoRoadRouteGenerator.demoSpeedKmh(
+          effectiveLimitKmh: limit,
+          progress: 0.2,
+          elapsedSec: 5.0,
+        );
+        expect(cruise, lessThan(limit));
+
+        final rampUp = DemoRoadRouteGenerator.demoSpeedKmh(
+          effectiveLimitKmh: limit,
+          progress: 0.3,
+          elapsedSec: 9.0,
+        );
+        expect(rampUp, greaterThan(cruise));
+
+        final burst = DemoRoadRouteGenerator.demoSpeedKmh(
+          effectiveLimitKmh: limit,
+          progress: 0.4,
+          elapsedSec: 13.0,
+        );
+        expect(burst, greaterThanOrEqualTo(limit * 1.5));
+
+        final v = Violation(
+          id: 'v',
+          tripId: 't',
+          busId: 'b',
+          userId: 'u',
+          timestamp: DateTime(2026, 12, 13, 12, 0),
+          location: const GeoPoint(3.1, 101.7),
+          speedKmh: burst,
+          limitKmh: limit,
+          durationSec: 10,
+          severity: Severity.critical,
+          roadClass: 'motorway',
+        );
+        expect(engine.countsAsSpeeding(v), isTrue);
+
+        final rampDown = DemoRoadRouteGenerator.demoSpeedKmh(
+          effectiveLimitKmh: limit,
+          progress: 0.6,
+          elapsedSec: 20.0,
+        );
+        expect(rampDown, lessThan(burst));
+        expect(rampDown, greaterThan(cruise));
+
+        final recovery = DemoRoadRouteGenerator.demoSpeedKmh(
+          effectiveLimitKmh: limit,
+          progress: 0.7,
+          elapsedSec: 25.0,
+        );
+        expect(recovery, lessThan(limit));
+      }
     });
   });
 }

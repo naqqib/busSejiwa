@@ -41,6 +41,8 @@ class DestinationResolver {
     'ipoh': (lat: 4.5975, lng: 101.0901),
     'gerik': (lat: 5.4258, lng: 101.1325),
     'jeli': (lat: 5.7007, lng: 101.8432),
+    'tanjung malim': (lat: 3.6836, lng: 101.5205),
+    'jertih': (lat: 5.7366, lng: 102.4926),
   };
 
   final http.Client _client;
@@ -48,26 +50,28 @@ class DestinationResolver {
 
   DestinationResolver({http.Client? client}) : _client = client ?? http.Client();
 
-  /// Extracts a human-readable destination name from a bus [routeLabel].
-  static String? extractDestinationName(String? routeLabel) {
-    if (routeLabel == null) return null;
+  static List<String> _splitRouteSegments(String routeLabel) {
     var text = routeLabel.trim();
-    if (text.isEmpty) return null;
+    if (text.isEmpty) return const [];
 
     final colonIndex = text.indexOf(':');
     if (colonIndex >= 0 && colonIndex < text.length - 1) {
       text = text.substring(colonIndex + 1).trim();
     }
 
-    final segments = text
+    return text
         .split(RegExp(r'\s*(?:→|↔|->|–|—)\s*|\s+-\s+|\s+to\s+', caseSensitive: false))
         .map((s) => s.trim())
         .where((s) => s.isNotEmpty)
         .toList();
+  }
 
-    var candidate = segments.isNotEmpty ? segments.last : text;
-    candidate =
-        candidate.replaceFirst(RegExp(r'\s+loop$', caseSensitive: false), '').trim();
+  static String? _cleanSegment(String segment) {
+    var candidate = segment
+        .replaceFirst(RegExp(r'\s*\([^)]*\)\s*$'), '')
+        .trim()
+        .replaceFirst(RegExp(r'\s+loop$', caseSensitive: false), '')
+        .trim();
 
     if (candidate.isEmpty) return null;
     if (RegExp(r'^route\s+\S+$', caseSensitive: false).hasMatch(candidate)) {
@@ -75,6 +79,23 @@ class DestinationResolver {
     }
     if (candidate.toLowerCase() == 'unknown') return null;
     return candidate;
+  }
+
+  /// Extracts a human-readable destination name from a bus [routeLabel].
+  static String? extractDestinationName(String? routeLabel) {
+    if (routeLabel == null) return null;
+    final segments = _splitRouteSegments(routeLabel);
+    if (segments.isEmpty) return null;
+    return _cleanSegment(segments.last);
+  }
+
+  /// Extracts a human-readable origin name when [routeLabel] contains both
+  /// origin and destination separated by an arrow/dash, or `null` otherwise.
+  static String? extractOriginName(String? routeLabel) {
+    if (routeLabel == null) return null;
+    final segments = _splitRouteSegments(routeLabel);
+    if (segments.length < 2) return null;
+    return _cleanSegment(segments.first);
   }
 
   /// Parses an OpenStreetMap Nominatim JSON array response into a [DestinationPin].
@@ -105,15 +126,22 @@ class DestinationResolver {
     String? routeLabel, {
     double? nearLat,
     double? nearLng,
-  }) async {
-    final destName = extractDestinationName(routeLabel);
-    if (destName == null) return null;
+  }) =>
+      _resolveName(extractDestinationName(routeLabel));
 
-    final normalized = destName.toLowerCase();
+  /// Resolves the origin terminal of [routeLabel] when present, for Demo Mode
+  /// intercity fallback when the emulator's GPS is off-network (e.g. overseas).
+  Future<DestinationPin?> resolveOriginForRoute(String? routeLabel) =>
+      _resolveName(extractOriginName(routeLabel));
+
+  Future<DestinationPin?> _resolveName(String? placeName) async {
+    if (placeName == null) return null;
+
+    final normalized = placeName.toLowerCase();
     for (final entry in _offlineHubs.entries) {
       if (normalized.contains(entry.key)) {
         return DestinationPin(
-          label: destName,
+          label: placeName,
           lat: entry.value.lat,
           lng: entry.value.lng,
         );
@@ -131,7 +159,7 @@ class DestinationResolver {
         'format': 'jsonv2',
         'limit': '1',
         'countrycodes': 'my',
-        'q': destName,
+        'q': placeName,
       },
     );
 
@@ -151,7 +179,7 @@ class DestinationResolver {
       if (response.statusCode == 200) {
         final decoded = json.decode(response.body);
         if (decoded is List<dynamic>) {
-          final pin = parseNominatimResponse(decoded, fallbackLabel: destName);
+          final pin = parseNominatimResponse(decoded, fallbackLabel: placeName);
           _cache[normalized] = pin;
           return pin;
         }

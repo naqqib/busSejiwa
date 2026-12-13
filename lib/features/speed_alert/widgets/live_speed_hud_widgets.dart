@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/models.dart';
+import '../../rating/speed_severity.dart';
 import '../speed_compliance_tracker.dart';
 import '../speed_zone.dart';
 
@@ -335,13 +336,9 @@ class FloatingSpeedHud extends StatelessWidget {
 
   Color _ringColor() {
     if (_isOverspeed) {
-      final excess = currentSpeedKmh - speedLimitKmh;
-      if (severity == Severity.critical ||
-          severity == Severity.danger ||
-          excess > 10) {
-        return const Color(0xFFEF4444);
-      }
-      return const Color(0xFFF59E0B);
+      final resolvedSeverity = severity ??
+          SpeedSeverity.of(currentSpeedKmh, limitKmh: speedLimitKmh);
+      return SpeedSeverity.color(resolvedSeverity);
     }
     if (complianceState == ComplianceState.approaching) {
       return const Color(0xFFF59E0B);
@@ -591,6 +588,8 @@ class LiveSpeedStatusSheet extends StatefulWidget {
   final double maxSpeedKmh;
   final Duration tripDuration;
   final int violationsCount;
+  final double? safetyScore;
+  final double? baselineSafetyScore;
   final GpsTrackingStatus gpsStatus;
   final double? latitude;
   final double? longitude;
@@ -609,6 +608,8 @@ class LiveSpeedStatusSheet extends StatefulWidget {
     required this.maxSpeedKmh,
     required this.tripDuration,
     required this.violationsCount,
+    this.safetyScore,
+    this.baselineSafetyScore,
     required this.gpsStatus,
     this.latitude,
     this.longitude,
@@ -663,6 +664,45 @@ class _LiveSpeedStatusSheetState extends State<LiveSpeedStatusSheet> {
       parts.add(widget.gpsDetailNote!);
     }
     return parts.join(' • ');
+  }
+
+  Widget _buildScoreBadge() {
+    final score = widget.safetyScore!;
+    final Color bgColor;
+    final Color textColor;
+    if (score >= 80.0) {
+      bgColor = const Color(0xFFD1FAE5);
+      textColor = const Color(0xFF047857);
+    } else if (score >= 60.0) {
+      bgColor = const Color(0xFFFEF3C7);
+      textColor = const Color(0xFFB45309);
+    } else {
+      bgColor = const Color(0xFFFEE2E2);
+      textColor = const Color(0xFFB91C1C);
+    }
+
+    final drop = widget.baselineSafetyScore != null
+        ? widget.baselineSafetyScore! - score
+        : 0.0;
+    final dropSuffix =
+        drop >= 0.1 ? ' (-${drop.toStringAsFixed(1)})' : '';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Text(
+        'Score ${score.toStringAsFixed(1)}$dropSuffix',
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w800,
+          color: textColor,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    );
   }
 
   @override
@@ -751,7 +791,11 @@ class _LiveSpeedStatusSheetState extends State<LiveSpeedStatusSheet> {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  if (widget.safetyScore != null) ...[
+                    const SizedBox(width: 6),
+                    _buildScoreBadge(),
+                  ],
+                  const SizedBox(width: 6),
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 8,
@@ -848,11 +892,12 @@ class _LiveSpeedStatusSheetState extends State<LiveSpeedStatusSheet> {
     if (_isOverspeed) {
       final excess =
           (widget.currentSpeedKmh - widget.speedLimitKmh).round().clamp(1, 999);
-      final isSevere = widget.severity == Severity.critical ||
-          widget.severity == Severity.danger ||
-          excess > 10;
-      final bgColor =
-          isSevere ? const Color(0xFFDC2626) : const Color(0xFFD97706);
+      final resolvedSeverity = widget.severity ??
+          SpeedSeverity.of(
+            widget.currentSpeedKmh,
+            limitKmh: widget.speedLimitKmh,
+          );
+      final bgColor = SpeedSeverity.color(resolvedSeverity);
       final zoneLabel =
           activeZone ?? widget.resolvedLimit?.roadName ?? 'Current Road';
 

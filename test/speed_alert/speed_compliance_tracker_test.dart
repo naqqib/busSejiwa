@@ -1,4 +1,5 @@
 import 'package:bussejiwa/core/models/violation.dart';
+import 'package:bussejiwa/features/rating/speed_severity.dart';
 import 'package:bussejiwa/features/speed_alert/speed_compliance_tracker.dart';
 import 'package:bussejiwa/features/speed_alert/speed_zone.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -240,6 +241,117 @@ void main() {
       );
       expect(s2.isDebouncedOverspeed, isTrue);
       expect(s2.alertToTrigger, Severity.danger);
+    });
+
+    test('severityFor matches SpeedSeverity.of thresholds strictly', () {
+      for (final limit in [50.0, 60.0, 80.0]) {
+        for (final speed in [55.0, 65.0, 72.0, 88.0, 96.0, 119.0, 120.0]) {
+          expect(
+            SpeedComplianceTracker.severityFor(speed, limit),
+            SpeedSeverity.of(speed, limitKmh: limit),
+          );
+        }
+      }
+    });
+
+    test('activeEpisodeSnapshot exposes ongoing debounced overspeed without mutating violationCount', () {
+      final tracker = SpeedComplianceTracker();
+      final t0 = DateTime(2026, 12, 8, 9, 0, 0);
+      final limit = makeLimit(limit: 60, road: 'PLUS Highway');
+
+      // Normal sample -> null
+      tracker.processSample(
+        lat: 3.1,
+        lng: 101.7,
+        speedKmh: 55,
+        resolvedLimit: limit,
+        timestamp: t0,
+        skipSmoothing: true,
+      );
+      expect(tracker.activeEpisodeSnapshot(t0), isNull);
+
+      // Initial overspeed sample (< 3s debounce) -> still null
+      tracker.processSample(
+        lat: 3.1,
+        lng: 101.7,
+        speedKmh: 95,
+        resolvedLimit: limit,
+        timestamp: t0.add(const Duration(seconds: 1)),
+      );
+      expect(
+        tracker.activeEpisodeSnapshot(t0.add(const Duration(seconds: 1))),
+        isNull,
+      );
+
+      tracker.processSample(
+        lat: 3.1005,
+        lng: 101.7005,
+        speedKmh: 95,
+        resolvedLimit: limit,
+        timestamp: t0.add(const Duration(seconds: 2)),
+      );
+
+      // Debounced (>= 3s, 3-sample window filled at 95) -> returns live snapshot
+      final t4 = t0.add(const Duration(seconds: 4));
+      tracker.processSample(
+        lat: 3.101,
+        lng: 101.701,
+        speedKmh: 95,
+        resolvedLimit: limit,
+        timestamp: t4,
+      );
+      final snap = tracker.activeEpisodeSnapshot(t4);
+      expect(snap, isNotNull);
+      expect(snap!.peakSpeedKmh, 95.0);
+      expect(snap.limitKmh, 60.0);
+      expect(snap.durationSec, 3);
+      expect(snap.severity, Severity.critical);
+      expect(tracker.violationCount, 0);
+
+      // Returning below limit closes episode and clears snapshot
+      final t8 = t0.add(const Duration(seconds: 8));
+      final closedUpdate = tracker.processSample(
+        lat: 3.102,
+        lng: 101.702,
+        speedKmh: 50,
+        resolvedLimit: limit,
+        timestamp: t8,
+        skipSmoothing: true,
+      );
+      expect(closedUpdate.completedEpisode, isNotNull);
+      expect(tracker.activeEpisodeSnapshot(t8), isNull);
+      expect(tracker.violationCount, 1);
+
+      // Manual skipSmoothing override immediately exposes active snapshot
+      final t10 = t0.add(const Duration(seconds: 10));
+      tracker.processSample(
+        lat: 3.103,
+        lng: 101.703,
+        speedKmh: 100,
+        resolvedLimit: limit,
+        timestamp: t10,
+        skipSmoothing: true,
+      );
+      final manualSnap = tracker.activeEpisodeSnapshot(t10);
+      expect(manualSnap, isNotNull);
+      expect(manualSnap!.peakSpeedKmh, 100.0);
+      expect(manualSnap.durationSec, 3);
+      expect(manualSnap.severity, Severity.critical);
+
+      // Closing a debounced manual episode within < 3s still records the episode (prevents rebound)
+      final t11 = t0.add(const Duration(seconds: 11));
+      final manualClose = tracker.processSample(
+        lat: 3.104,
+        lng: 101.704,
+        speedKmh: 50,
+        resolvedLimit: limit,
+        timestamp: t11,
+        skipSmoothing: true,
+      );
+      expect(manualClose.completedEpisode, isNotNull);
+      expect(manualClose.completedEpisode!.durationSec, 3);
+      expect(manualClose.completedEpisode!.peakSpeedKmh, 100.0);
+      expect(tracker.violationCount, 2);
     });
   });
 }

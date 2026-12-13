@@ -1,8 +1,59 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+
+import '../../features/speed_alert/demo_bus_presets.dart';
 
 /// Dev-only helper that populates 3 Malaysian demo buses, operators, ratings, and violations.
 class SeedDataService {
-  final FirebaseFirestore _db = FirebaseFirestore.instance;
+  static bool _startupResetScheduled = false;
+
+  final FirebaseFirestore _db;
+  final FirebaseAuth _auth;
+
+  SeedDataService({
+    FirebaseFirestore? firestore,
+    FirebaseAuth? auth,
+  })  : _db = firestore ?? FirebaseFirestore.instance,
+        _auth = auth ?? FirebaseAuth.instance;
+
+  /// Restores the three featured demo buses (`WXY 1234`, `PNQ 5678`, `JDT 9012`)
+  /// back to their baseline ratings (`89`, `94`, `46`) on fresh app startup or
+  /// manual reset. Writes only to `ratings/{id}` when a user is signed in.
+  Future<void> resetDemoBusBaselines() async {
+    if (_auth.currentUser == null) return;
+    final batch = _db.batch();
+    final now = DateTime.now();
+
+    for (final preset in FeaturedDemoBuses.all) {
+      final baseline = preset.toBaselineRating(now);
+      batch.set(_db.collection('ratings').doc(preset.busId), baseline.toMap());
+    }
+
+    await batch.commit();
+  }
+
+  /// Schedules a one-time non-blocking baseline reset for the featured demo buses
+  /// when the app starts (or right after authentication completes).
+  static void scheduleDemoBaselineResetOnStartup() {
+    if (_startupResetScheduled) return;
+    _startupResetScheduled = true;
+
+    final auth = FirebaseAuth.instance;
+    if (auth.currentUser != null) {
+      unawaited(SeedDataService(auth: auth).resetDemoBusBaselines().catchError((_) {}));
+      return;
+    }
+
+    late final StreamSubscription<User?> sub;
+    sub = auth.authStateChanges().listen((user) {
+      if (user != null) {
+        sub.cancel();
+        unawaited(SeedDataService(auth: auth).resetDemoBusBaselines().catchError((_) {}));
+      }
+    });
+  }
 
   /// Seeds proposal-aligned demo data atomically using a WriteBatch (safe to re-run anytime).
   Future<void> seedDemoData() async {
@@ -44,12 +95,12 @@ class SeedDataService {
         'plateNumber': 'WXY 1234',
         'plateKey': 'WXY1234',
         'operatorId': 'op_transnasional',
-        'operatorName': 'Konsortium Transnasional',
+        'operatorName': 'Konsortium Bas Ekspres',
         'route': 'Penang Sentral → TBS Kuala Lumpur (PLUS Highway)',
         'model': 'Scania K410IB',
         'busType': 'express',
         'serviceType': 'express',
-        'safetyScore': 88.5,
+        'safetyScore': 89.0,
         'ratingTrend': 'improving',
         'violationSummary': '1 minor speeding event logged in the last 30 days',
         'permitStatus': 'Active',
@@ -64,33 +115,33 @@ class SeedDataService {
         'plateNumber': 'PNQ 5678',
         'plateKey': 'PNQ5678',
         'operatorId': 'op_usm_charter',
-        'operatorName': 'USM Charter / Utara Liner',
+        'operatorName': 'Utara Liner Express',
         'route': 'Jertih → Tanjung Malim (East-West Highway)',
         'model': 'Volvo B11R',
         'busType': 'charter',
         'serviceType': 'charter',
-        'safetyScore': 68.0,
-        'ratingTrend': 'declining',
+        'safetyScore': 94.0,
+        'ratingTrend': 'improving',
         'violationSummary':
-            '4 speeding events logged in the last 30 days (high-risk curve zones)',
+            '1 speeding event logged in the last 30 days',
         'permitStatus': 'Active',
         'inspectionStatus': 'Passed',
         'isComplianceSimulated': true,
         'dataSource': 'seeded_demo',
-        'lastSpeedKmh': 96.0,
-        'alertSeverity': 'warning',
+        'lastSpeedKmh': 82.0,
+        'alertSeverity': 'normal',
         'lastSeenAt': Timestamp.fromDate(now.subtract(const Duration(minutes: 9))),
       },
       'demo_bus_03': {
         'plateNumber': 'JDT 9012',
         'plateKey': 'JDT9012',
         'operatorId': 'op_causeway_link',
-        'operatorName': 'Causeway Link Express',
+        'operatorName': 'Selatan Trans',
         'route': 'TBS Kuala Lumpur → Larkin Sentral (PLUS Highway)',
         'model': 'Hino RM2P',
         'busType': 'express',
         'serviceType': 'express',
-        'safetyScore': 45.5,
+        'safetyScore': 46.0,
         'ratingTrend': 'declining',
         'violationSummary': '9 speeding events logged in the last 30 days',
         'permitStatus': 'Active',
@@ -108,43 +159,12 @@ class SeedDataService {
     });
 
     // 3. Three Live Safety Ratings (Emerald >=80, Amber 60-79, Red <60)
-    final ratings = {
-      'demo_bus_01': {
-        'busId': 'demo_bus_01',
-        'score': 88.5,
-        'tripsCounted': 24,
-        'isProvisional': false,
-        'ratingTrend': 'improving',
-        'violationSummary': '1 minor speeding event logged in the last 30 days',
-        'violationsLast30Days': 1,
-        'updatedAt': Timestamp.fromDate(now),
-      },
-      'demo_bus_02': {
-        'busId': 'demo_bus_02',
-        'score': 68.0,
-        'tripsCounted': 12,
-        'isProvisional': false,
-        'ratingTrend': 'declining',
-        'violationSummary':
-            '4 speeding events logged in the last 30 days (high-risk curve zones)',
-        'violationsLast30Days': 4,
-        'updatedAt': Timestamp.fromDate(now),
-      },
-      'demo_bus_03': {
-        'busId': 'demo_bus_03',
-        'score': 45.5,
-        'tripsCounted': 3, // Provisional (< minTripsForRating)
-        'isProvisional': true,
-        'ratingTrend': 'declining',
-        'violationSummary': '9 speeding events logged in the last 30 days',
-        'violationsLast30Days': 9,
-        'updatedAt': Timestamp.fromDate(now),
-      },
-    };
-
-    ratings.forEach((id, data) {
-      batch.set(_db.collection('ratings').doc(id), data, SetOptions(merge: true));
-    });
+    for (final preset in FeaturedDemoBuses.all) {
+      batch.set(
+        _db.collection('ratings').doc(preset.busId),
+        preset.toBaselineRating(now).toMap(),
+      );
+    }
 
     // 4. Realistic Malaysian highway speeding violations
     final violations = {

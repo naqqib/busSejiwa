@@ -234,7 +234,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     showBackButton: false,
                     categoryNotifier: _browseCategory,
                   ), // 1: Buses (Plate Lookup)
-                  const LiveSpeedScreen(), // 2: Live Speed
+                  LiveSpeedScreen(isActive: _selectedTab == 2), // 2: Live Speed
                   _buildAccountTab(), // 3: Account
                 ],
               ),
