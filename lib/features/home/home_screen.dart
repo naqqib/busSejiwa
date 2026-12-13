@@ -40,9 +40,36 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _fleetSummaryStream = _firestore.streamFleetSafetySummary();
+    _maybeAutoShowWalkthrough();
   }
 
   static const _historyKey = 'recent_bus_plates';
+  static const _walkthroughSeenKey = 'has_seen_home_walkthrough';
+
+  /// Auto-shows the Home spotlight tour once for first-time users.
+  Future<void> _maybeAutoShowWalkthrough() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid ?? 'guest';
+    final prefs = await SharedPreferences.getInstance();
+    final alreadySeen = prefs.getBool('${_walkthroughSeenKey}_$uid') ?? false;
+
+    if (alreadySeen || !mounted) return;
+
+    // Wait for the first frame & staggered animations so GlobalKeys have sizes
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await Future.delayed(const Duration(milliseconds: 400));
+      if (mounted && _selectedTab == 0) {
+        _startHomeWalkthrough();
+      }
+    });
+  }
+
+  /// Closes the tour and saves the flag so it won't auto-show again.
+  Future<void> _completeWalkthrough() async {
+    setState(() => _showWalkthrough = false);
+    final uid = FirebaseAuth.instance.currentUser?.uid ?? 'guest';
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('${_walkthroughSeenKey}_$uid', true);
+  }
 
   Future<void> _recordRecentPlate(String plate) async {
     final formatted = plate.trim().toUpperCase();
@@ -66,6 +93,23 @@ class _HomeScreenState extends State<HomeScreen> {
 
   int _selectedTab = 0;
   bool _searching = false;
+  // Interactive Home Screen Walkthrough state
+  bool _showWalkthrough = false;
+  int _walkthroughStep = 0;
+
+  final _searchKey = GlobalKey();
+  final _heroKey = GlobalKey();
+  final _safetyIndexKey = GlobalKey();
+  final _servicesKey = GlobalKey();
+  final _navBarKey = GlobalKey();
+
+  void _startHomeWalkthrough() {
+    setState(() {
+      _selectedTab = 0; // Jump directly to Home Screen
+      _walkthroughStep = 0;
+      _showWalkthrough = true;
+    });
+  }
 
   String get _greeting {
     final hour = DateTime.now().hour;
@@ -175,30 +219,74 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      extendBody:
-          true, // Lets content scroll visibly behind the Liquid Glass nav bar
-      resizeToAvoidBottomInset: false,
-      backgroundColor: const Color(0xFFEAF7F2),
-      body: Stack(
-        children: [
-          IndexedStack(
-            index: _selectedTab,
+    return Stack(
+      children: [
+        Scaffold(
+          extendBody: true, // Lets content scroll visibly behind the Liquid Glass nav bar
+          resizeToAvoidBottomInset: false,
+          backgroundColor: const Color(0xFFEAF7F2),
+          body: Stack(
             children: [
-              _buildHomeTab(), // 0: Home
-              PlateLookupScreen(
-                showBackButton: false,
-                categoryNotifier: _browseCategory,
-              ), // 1: Buses (Plate Lookup)
-              const LiveSpeedScreen(), // 2: Live Speed
-              _buildAccountTab(), // 3: Account
+              IndexedStack(
+                index: _selectedTab,
+                children: [
+                  _buildHomeTab(), // 0: Home
+                  PlateLookupScreen(
+                    showBackButton: false,
+                    categoryNotifier: _browseCategory,
+                  ), // 1: Buses (Plate Lookup)
+                  const LiveSpeedScreen(), // 2: Live Speed
+                  _buildAccountTab(), // 3: Account
+                ],
+              ),
+              if (_searching)
+                const BusSearchOverlay(message: 'Searching your bus...'),
             ],
           ),
-          if (_searching)
-            const BusSearchOverlay(message: 'Searching your bus...'),
-        ],
-      ),
-      bottomNavigationBar: _buildLiquidGlassNavBar(),
+          bottomNavigationBar: _buildLiquidGlassNavBar(),
+        ),
+
+        // Interactive Liquid Glass Spotlight Walkthrough Overlay
+        if (_showWalkthrough)
+          _HomeWalkthroughOverlay(
+            step: _walkthroughStep,
+            targets: [
+              (
+                key: _searchKey,
+                title: 'Quick Plate Search',
+                desc: 'Type any Malaysian bus plate (e.g. WXY 1234) to jump straight to its safety profile.',
+              ),
+              (
+                key: _heroKey,
+                title: 'Instant QR Check',
+                desc: 'Scan the QR code on board to verify live speed, compliance, and safety score.',
+              ),
+              (
+                key: _safetyIndexKey,
+                title: 'Live Fleet Safety Index',
+                desc: 'Tracks real-time average safety scores and active buses across Malaysia.',
+              ),
+              (
+                key: _servicesKey,
+                title: 'Express, City Bus & Speed',
+                desc: 'Jump directly to Express buses, City buses, or start a Live Speed trip monitor.',
+              ),
+              (
+                key: _navBarKey,
+                title: 'Quick Navigation',
+                desc: 'Switch anytime between Home, Buses, Live Speed, and your Account.',
+              ),
+            ],
+            onNext: () {
+              if (_walkthroughStep < 4) {
+                setState(() => _walkthroughStep++);
+              } else {
+                _completeWalkthrough();
+              }
+            },
+            onSkip: _completeWalkthrough,
+          ),
+      ],
     );
   }
 
@@ -315,389 +403,405 @@ class _HomeScreenState extends State<HomeScreen> {
                         const SizedBox(height: 18),
 
                         // 2. Live Liquid Glass Search Bar (direct to BusProfileScreen)
-                        _LiquidGlassContainer(
-                          borderRadius: 99,
-                          blur: 20,
-                          opacity: 0.65,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 2,
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(
-                                Icons.search_rounded,
-                                color: Color(0xFF1F6E5C),
-                                size: 21,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: TextField(
-                                  controller: _homeSearchController,
-                                  textCapitalization:
-                                      TextCapitalization.characters,
-                                  textInputAction: TextInputAction.search,
-                                  onSubmitted: (_) => _searchFromHome(),
-                                  style: const TextStyle(
-                                    fontSize: 14.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: Color(0xFF0B2E26),
-                                  ),
-                                  decoration: InputDecoration(
-                                    hintText:
-                                        'Search bus plate (e.g. WXY 1234)...',
-                                    hintStyle: TextStyle(
-                                      fontSize: 14.5,
-                                      color: const Color(0xFF0B2E26)
-                                          .withValues(alpha: 0.55),
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                    border: InputBorder.none,
-                                    isDense: true,
-                                    contentPadding: const EdgeInsets.symmetric(
-                                      vertical: 12,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              IconButton(
-                                tooltip: 'Search Bus',
-                                icon: const Icon(
-                                  Icons.arrow_forward_rounded,
+                        KeyedSubtree(
+                          key: _searchKey,
+                          child: _LiquidGlassContainer(
+                            borderRadius: 99,
+                            blur: 20,
+                            opacity: 0.65,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 2,
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.search_rounded,
                                   color: Color(0xFF1F6E5C),
-                                  size: 20,
+                                  size: 21,
                                 ),
-                                onPressed: _searching ? null : _searchFromHome,
-                              ),
-                            ],
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: TextField(
+                                    controller: _homeSearchController,
+                                    textCapitalization:
+                                        TextCapitalization.characters,
+                                    textInputAction: TextInputAction.search,
+                                    onSubmitted: (_) => _searchFromHome(),
+                                    style: const TextStyle(
+                                      fontSize: 14.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF0B2E26),
+                                    ),
+                                    decoration: InputDecoration(
+                                      hintText:
+                                          'Search bus plate (e.g. WXY 1234)...',
+                                      hintStyle: TextStyle(
+                                        fontSize: 14.5,
+                                        color: const Color(0xFF0B2E26)
+                                            .withValues(alpha: 0.55),
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                      border: InputBorder.none,
+                                      isDense: true,
+                                      contentPadding:
+                                          const EdgeInsets.symmetric(
+                                            vertical: 12,
+                                          ),
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Search Bus',
+                                  icon: const Icon(
+                                    Icons.arrow_forward_rounded,
+                                    color: Color(0xFF1F6E5C),
+                                    size: 20,
+                                  ),
+                                  onPressed: _searching
+                                      ? null
+                                      : _searchFromHome,
+                                ),
+                              ],
+                            ),
                           ),
                         ),
 
                         const SizedBox(height: 18),
 
                         // 3. Liquid Glass Illustrated Hero Card
-                        _LiquidGlassContainer(
-                          borderRadius: 28,
-                          blur: 24,
-                          opacity: 0.58,
-                          tintColor: const Color(0xFFD9F9EC),
-                          padding: const EdgeInsets.fromLTRB(18, 18, 12, 18),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                flex: 6,
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 4,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: Colors.white.withValues(
-                                          alpha: 0.78,
-                                        ),
-                                        borderRadius: BorderRadius.circular(99),
-                                        border: Border.all(
-                                          color: Colors.white.withValues(
-                                            alpha: 0.9,
-                                          ),
-                                        ),
-                                      ),
-                                      child: const Text(
-                                        'Live Safety Check',
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w700,
-                                          color: Color(0xFF0F766E),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(height: 10),
-                                    const Text(
-                                      'Safer bus rides,\nmade simple',
-                                      style: TextStyle(
-                                        fontSize: 19,
-                                        fontWeight: FontWeight.w800,
-                                        color: Color(0xFF0B2E26),
-                                        height: 1.2,
-                                        letterSpacing: -0.3,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      'Scan a bus QR code to verify live speed & safety score.',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: const Color(0xFF0B2E26)
-                                            .withValues(alpha: 0.68),
-                                        height: 1.35,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 14),
-                                    TactileTap(
-                                      onTap: _openQrScanner,
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 16,
-                                          vertical: 10,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          gradient: const LinearGradient(
-                                            begin: Alignment.topLeft,
-                                            end: Alignment.bottomRight,
-                                            colors: [
-                                              Color(0xFF10B981),
-                                              Color(0xFF059669),
-                                            ],
-                                          ),
-                                          borderRadius: BorderRadius.circular(
-                                            99,
-                                          ),
-                                          border: Border.all(
-                                            color: Colors.white.withValues(
-                                              alpha: 0.35,
-                                            ),
-                                          ),
-                                          boxShadow: [
-                                            BoxShadow(
-                                              color: const Color(0xFF10B981)
-                                                  .withValues(alpha: 0.35),
-                                              blurRadius: 12,
-                                              offset: const Offset(0, 5),
-                                            ),
-                                          ],
-                                        ),
-                                        child: const Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Text(
-                                              'Scan QR',
-                                              style: TextStyle(
-                                                fontSize: 13,
-                                                fontWeight: FontWeight.w700,
-                                                color: Colors.white,
-                                              ),
-                                            ),
-                                            SizedBox(width: 6),
-                                            Icon(
-                                              Icons.arrow_forward_rounded,
-                                              size: 16,
-                                              color: Colors.white,
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              const Expanded(
-                                flex: 5,
-                                child: SizedBox(
-                                  height: 130,
-                                  child: _ExpressBusHeroIllustration(),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 18),
-
-                        // 4. Live Liquid Glass Fleet Safety Overview Card
-                        StreamBuilder<FleetSafetySummary>(
-                          stream: _fleetSummaryStream,
-                          builder: (context, snapshot) {
-                            final isLoading =
-                                snapshot.connectionState ==
-                                ConnectionState.waiting;
-                            final summary =
-                                snapshot.data ?? FleetSafetySummary.empty;
-                            final hasData = summary.totalBuses > 0;
-                            final avg = summary.averageScore;
-
-                            final Color badgeColor = !hasData
-                                ? const Color(0xFF047857)
-                                : avg >= 80
-                                ? const Color(0xFF047857) // Safe Emerald
-                                : avg >= 60
-                                ? const Color(0xFFD97706) // Caution Amber
-                                : const Color(0xFFDC2626); // High-Risk Red
-
-                            return _LiquidGlassContainer(
-                              borderRadius: 28,
-                              blur: 24,
-                              opacity: 0.56,
-                              padding: const EdgeInsets.all(18),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
+                        KeyedSubtree(
+                          key: _heroKey,
+                          child: _LiquidGlassContainer(
+                            borderRadius: 28,
+                            blur: 24,
+                            opacity: 0.58,
+                            tintColor: const Color(0xFFD9F9EC),
+                            padding: const EdgeInsets.fromLTRB(18, 18, 12, 18),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  flex: 6,
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      Text(
-                                        'Fleet Safety Index',
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
-                                          color: const Color(0xFF0B2E26)
-                                              .withValues(alpha: 0.65),
-                                        ),
-                                      ),
                                       Container(
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 10,
                                           vertical: 4,
                                         ),
                                         decoration: BoxDecoration(
-                                          color: badgeColor.withValues(
-                                            alpha: 0.14,
+                                          color: Colors.white.withValues(
+                                            alpha: 0.78,
                                           ),
                                           borderRadius: BorderRadius.circular(
                                             99,
                                           ),
                                           border: Border.all(
-                                            color: badgeColor.withValues(
-                                              alpha: 0.28,
+                                            color: Colors.white.withValues(
+                                              alpha: 0.9,
                                             ),
                                           ),
                                         ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Icon(
-                                              isLoading
-                                                  ? Icons.sync_rounded
-                                                  : Icons.trending_up_rounded,
-                                              size: 13,
-                                              color: badgeColor,
+                                        child: const Text(
+                                          'Live Safety Check',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: Color(0xFF0F766E),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 10),
+                                      const Text(
+                                        'Safer bus rides,\nmade simple',
+                                        style: TextStyle(
+                                          fontSize: 19,
+                                          fontWeight: FontWeight.w800,
+                                          color: Color(0xFF0B2E26),
+                                          height: 1.2,
+                                          letterSpacing: -0.3,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        'Scan a bus QR code to verify live speed & safety score.',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: const Color(0xFF0B2E26)
+                                              .withValues(alpha: 0.68),
+                                          height: 1.35,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 14),
+                                      TactileTap(
+                                        onTap: _openQrScanner,
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 16,
+                                            vertical: 10,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            gradient: const LinearGradient(
+                                              begin: Alignment.topLeft,
+                                              end: Alignment.bottomRight,
+                                              colors: [
+                                                Color(0xFF10B981),
+                                                Color(0xFF059669),
+                                              ],
                                             ),
-                                            const SizedBox(width: 4),
-                                            Text(
-                                              isLoading
-                                                  ? 'Syncing...'
-                                                  : 'Live • MY',
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w700,
-                                                color: badgeColor,
+                                            borderRadius: BorderRadius.circular(
+                                              99,
+                                            ),
+                                            border: Border.all(
+                                              color: Colors.white.withValues(
+                                                alpha: 0.35,
                                               ),
                                             ),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 6),
-
-                                  // Live Big Metric Display
-                                  Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.baseline,
-                                    textBaseline: TextBaseline.alphabetic,
-                                    children: [
-                                      Text(
-                                        hasData
-                                            ? avg.toStringAsFixed(1)
-                                            : (isLoading ? '...' : '--.-'),
-                                        style: const TextStyle(
-                                          fontSize: 34,
-                                          fontWeight: FontWeight.w900,
-                                          color: Color(0xFF0B2E26),
-                                          letterSpacing: -1.0,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        '/ 100 AVG',
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w700,
-                                          color: const Color(0xFF0B2E26)
-                                              .withValues(alpha: 0.45),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 16),
-
-                                  // 3 Liquid Glass Action Pills
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: _OverviewActionPill(
-                                          icon: Icons.speed_rounded,
-                                          label: 'Live Trip',
-                                          onTap: _openLiveSpeed,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: _OverviewActionPill(
-                                          icon: Icons.directions_bus_rounded,
-                                          label: 'Fleet',
-                                          onTap: () => _openPlateLookup('All'),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: _OverviewActionPill(
-                                          icon: Icons
-                                              .report_gmailerrorred_rounded,
-                                          label: 'Report',
-                                          onTap: () => _showComingSoon(
-                                            'Report Incident',
+                                            boxShadow: [
+                                              BoxShadow(
+                                                color: const Color(0xFF10B981)
+                                                    .withValues(alpha: 0.35),
+                                                blurRadius: 12,
+                                                offset: const Offset(0, 5),
+                                              ),
+                                            ],
+                                          ),
+                                          child: const Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Text(
+                                                'Scan QR',
+                                                style: TextStyle(
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: Colors.white,
+                                                ),
+                                              ),
+                                              SizedBox(width: 6),
+                                              Icon(
+                                                Icons.arrow_forward_rounded,
+                                                size: 16,
+                                                color: Colors.white,
+                                              ),
+                                            ],
                                           ),
                                         ),
                                       ),
                                     ],
                                   ),
-                                  const SizedBox(height: 16),
-
-                                  // Bottom 2-Column Live Mini Stats
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: _MiniMetricTile(
-                                          icon: Icons.verified_user_rounded,
-                                          iconColor: const Color(0xFF059669),
-                                          iconBg: const Color(0xFFD1FAE5),
-                                          label: hasData
-                                              ? '${summary.safeBuses} Safe • ${summary.flaggedBuses} Risk'
-                                              : 'Live Feeds',
-                                          value: hasData
-                                              ? '${summary.totalBuses} Buses'
-                                              : 'Loading...',
-                                        ),
-                                      ),
-                                      Container(
-                                        width: 1,
-                                        height: 34,
-                                        margin: const EdgeInsets.symmetric(
-                                          horizontal: 10,
-                                        ),
-                                        color: Colors.white.withValues(
-                                          alpha: 0.7,
-                                        ),
-                                      ),
-                                      const Expanded(
-                                        child: _MiniMetricTile(
-                                          icon: Icons.sensors_rounded,
-                                          iconColor: Color(0xFFD97706),
-                                          iconBg: Color(0xFFFEF3C7),
-                                          label: 'Telemetry',
-                                          value: 'data.gov.my',
-                                        ),
-                                      ),
-                                    ],
+                                ),
+                                const SizedBox(width: 6),
+                                const Expanded(
+                                  flex: 5,
+                                  child: SizedBox(
+                                    height: 130,
+                                    child: _ExpressBusHeroIllustration(),
                                   ),
-                                ],
-                              ),
-                            );
-                          },
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+
+                        // 4. Live Liquid Glass Fleet Safety Overview Card
+                        KeyedSubtree(
+                          key: _safetyIndexKey,
+                          child: StreamBuilder<FleetSafetySummary>(
+                            stream: _fleetSummaryStream,
+                            builder: (context, snapshot) {
+                              final isLoading =
+                                  snapshot.connectionState ==
+                                  ConnectionState.waiting;
+                              final summary =
+                                  snapshot.data ?? FleetSafetySummary.empty;
+                              final hasData = summary.totalBuses > 0;
+                              final avg = summary.averageScore;
+
+                              final Color badgeColor = !hasData
+                                  ? const Color(0xFF047857)
+                                  : avg >= 80
+                                  ? const Color(0xFF047857) // Safe Emerald
+                                  : avg >= 60
+                                  ? const Color(0xFFD97706) // Caution Amber
+                                  : const Color(0xFFDC2626); // High-Risk Red
+
+                              return _LiquidGlassContainer(
+                                borderRadius: 28,
+                                blur: 24,
+                                opacity: 0.56,
+                                padding: const EdgeInsets.all(18),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(
+                                          'Fleet Safety Index',
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: const Color(0xFF0B2E26)
+                                                .withValues(alpha: 0.65),
+                                          ),
+                                        ),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 4,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: badgeColor.withValues(
+                                              alpha: 0.14,
+                                            ),
+                                            borderRadius: BorderRadius.circular(
+                                              99,
+                                            ),
+                                            border: Border.all(
+                                              color: badgeColor.withValues(
+                                                alpha: 0.28,
+                                              ),
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                isLoading
+                                                    ? Icons.sync_rounded
+                                                    : Icons.trending_up_rounded,
+                                                size: 13,
+                                                color: badgeColor,
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                isLoading
+                                                    ? 'Syncing...'
+                                                    : 'Live • MY',
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: badgeColor,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+
+                                    // Live Big Metric Display
+                                    Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.baseline,
+                                      textBaseline: TextBaseline.alphabetic,
+                                      children: [
+                                        Text(
+                                          hasData
+                                              ? avg.toStringAsFixed(1)
+                                              : (isLoading ? '...' : '--.-'),
+                                          style: const TextStyle(
+                                            fontSize: 34,
+                                            fontWeight: FontWeight.w900,
+                                            color: Color(0xFF0B2E26),
+                                            letterSpacing: -1.0,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          '/ 100 AVG',
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                            color: const Color(0xFF0B2E26)
+                                                .withValues(alpha: 0.45),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 16),
+
+                                    // 3 Liquid Glass Action Pills
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: _OverviewActionPill(
+                                            icon: Icons.speed_rounded,
+                                            label: 'Live Trip',
+                                            onTap: _openLiveSpeed,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: _OverviewActionPill(
+                                            icon: Icons.directions_bus_rounded,
+                                            label: 'Fleet',
+                                            onTap: () =>
+                                                _openPlateLookup('All'),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: _OverviewActionPill(
+                                            icon: Icons
+                                                .report_gmailerrorred_rounded,
+                                            label: 'Report',
+                                            onTap: () => _showComingSoon(
+                                              'Report Incident',
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 16),
+
+                                    // Bottom 2-Column Live Mini Stats
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: _MiniMetricTile(
+                                            icon: Icons.verified_user_rounded,
+                                            iconColor: const Color(0xFF059669),
+                                            iconBg: const Color(0xFFD1FAE5),
+                                            label: hasData
+                                                ? '${summary.safeBuses} Safe • ${summary.flaggedBuses} Risk'
+                                                : 'Live Feeds',
+                                            value: hasData
+                                                ? '${summary.totalBuses} Buses'
+                                                : 'Loading...',
+                                          ),
+                                        ),
+                                        Container(
+                                          width: 1,
+                                          height: 34,
+                                          margin: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                          ),
+                                          color: Colors.white.withValues(
+                                            alpha: 0.7,
+                                          ),
+                                        ),
+                                        const Expanded(
+                                          child: _MiniMetricTile(
+                                            icon: Icons.sensors_rounded,
+                                            iconColor: Color(0xFFD97706),
+                                            iconBg: Color(0xFFFEF3C7),
+                                            label: 'Telemetry',
+                                            value: 'data.gov.my',
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
                         ),
 
                         const SizedBox(height: 24),
@@ -712,42 +816,46 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ),
                         const SizedBox(height: 14),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            _IllustratedServiceTile(
-                              label: 'Express',
-                              illustration: const _ServiceIllustration(
-                                type: _BusServiceArt.expressBus,
+
+                        KeyedSubtree(
+                          key: _servicesKey,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              _IllustratedServiceTile(
+                                label: 'Express',
+                                illustration: const _ServiceIllustration(
+                                  type: _BusServiceArt.expressBus,
+                                ),
+                                onTap: () => _openPlateLookup(
+                                  'Express',
+                                ), // <-- CHANGE THIS
                               ),
-                              onTap: () => _openPlateLookup(
-                                'Express',
-                              ), // <-- CHANGE THIS
-                            ),
-                            _IllustratedServiceTile(
-                              label: 'City Bus',
-                              illustration: const _ServiceIllustration(
-                                type: _BusServiceArt.stageBus,
+                              _IllustratedServiceTile(
+                                label: 'City Bus',
+                                illustration: const _ServiceIllustration(
+                                  type: _BusServiceArt.stageBus,
+                                ),
+                                onTap: () => _openPlateLookup(
+                                  'City Bus',
+                                ), // <-- CHANGE THIS
                               ),
-                              onTap: () => _openPlateLookup(
-                                'City Bus',
-                              ), // <-- CHANGE THIS
-                            ),
-                            _IllustratedServiceTile(
-                              label: 'Speed',
-                              illustration: const _ServiceIllustration(
-                                type: _BusServiceArt.speedRadar,
+                              _IllustratedServiceTile(
+                                label: 'Speed',
+                                illustration: const _ServiceIllustration(
+                                  type: _BusServiceArt.speedRadar,
+                                ),
+                                onTap: _openLiveSpeed,
                               ),
-                              onTap: _openLiveSpeed,
-                            ),
-                            _IllustratedServiceTile(
-                              label: 'Safety',
-                              illustration: const _ServiceIllustration(
-                                type: _BusServiceArt.safetyShield,
+                              _IllustratedServiceTile(
+                                label: 'Safety',
+                                illustration: const _ServiceIllustration(
+                                  type: _BusServiceArt.safetyShield,
+                                ),
+                                onTap: () => _showComingSoon('Report Incident'),
                               ),
-                              onTap: () => _showComingSoon('Report Incident'),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ],
                     ),
@@ -968,14 +1076,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         StaggeredEntrance(
                           index: 3,
                           child: TactileTap(
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => const OnboardingScreen(),
-                                ),
-                              );
-                            },
+                            onTap: _startHomeWalkthrough,
                             child: const _ProfileInfoTile(
                               icon: Icons.play_circle_outline_rounded,
                               label: 'App Walkthrough',
@@ -1118,95 +1219,98 @@ class _HomeScreenState extends State<HomeScreen> {
       top: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
-        child: _LiquidGlassContainer(
-          borderRadius: 30,
-          blur: 28,
-          opacity: 0.65,
-          tintColor: Colors.white,
-          padding: const EdgeInsets.all(6),
-          child: SizedBox(
-            height: 54,
-            child: Stack(
-              children: [
-                // Smooth gliding frosted emerald bubble
-                AnimatedAlign(
-                  duration: const Duration(milliseconds: 380),
-                  curve: Curves.easeOutBack,
-                  alignment: Alignment(alignX, 0),
-                  child: FractionallySizedBox(
-                    widthFactor: 1 / items.length,
-                    heightFactor: 1.0,
-                    child: Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 2),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(24),
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            const Color(0xFF10B981).withValues(alpha: 0.26),
-                            const Color(0xFF34D399).withValues(alpha: 0.14),
+        child: KeyedSubtree(
+          key: _navBarKey,
+          child: _LiquidGlassContainer(
+            borderRadius: 30,
+            blur: 28,
+            opacity: 0.65,
+            tintColor: Colors.white,
+            padding: const EdgeInsets.all(6),
+            child: SizedBox(
+              height: 54,
+              child: Stack(
+                children: [
+                  // Smooth gliding frosted emerald bubble
+                  AnimatedAlign(
+                    duration: const Duration(milliseconds: 380),
+                    curve: Curves.easeOutBack,
+                    alignment: Alignment(alignX, 0),
+                    child: FractionallySizedBox(
+                      widthFactor: 1 / items.length,
+                      heightFactor: 1.0,
+                      child: Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 2),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(24),
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [
+                              const Color(0xFF10B981).withValues(alpha: 0.26),
+                              const Color(0xFF34D399).withValues(alpha: 0.14),
+                            ],
+                          ),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.85),
+                            width: 1.2,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(0xFF10B981)
+                                  .withValues(alpha: 0.16),
+                              blurRadius: 12,
+                              offset: const Offset(0, 4),
+                            ),
                           ],
                         ),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.85),
-                          width: 1.2,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(0xFF10B981)
-                                .withValues(alpha: 0.16),
-                            blurRadius: 12,
-                            offset: const Offset(0, 4),
-                          ),
-                        ],
                       ),
                     ),
                   ),
-                ),
 
-                // 4 Interactive Tab Buttons
-                Row(
-                  children: List.generate(items.length, (i) {
-                    final active = _selectedTab == i;
-                    final color = active
-                        ? const Color(0xFF047857)
-                        : const Color(0xFF0B2E26).withValues(alpha: 0.52);
+                  // 4 Interactive Tab Buttons
+                  Row(
+                    children: List.generate(items.length, (i) {
+                      final active = _selectedTab == i;
+                      final color = active
+                          ? const Color(0xFF047857)
+                          : const Color(0xFF0B2E26).withValues(alpha: 0.52);
 
-                    return Expanded(
-                      child: TactileTap(
-                        onTap: () => setState(() => _selectedTab = i),
-                        child: Center(
-                          child: AnimatedScale(
-                            scale: active ? 1.06 : 0.96,
-                            duration: const Duration(milliseconds: 260),
-                            curve: Curves.easeOutBack,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(items[i].icon, color: color, size: 22),
-                                const SizedBox(height: 2),
-                                Text(
-                                  items[i].label,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: active
-                                        ? FontWeight.w800
-                                        : FontWeight.w600,
-                                    color: color,
+                      return Expanded(
+                        child: TactileTap(
+                          onTap: () => setState(() => _selectedTab = i),
+                          child: Center(
+                            child: AnimatedScale(
+                              scale: active ? 1.06 : 0.96,
+                              duration: const Duration(milliseconds: 260),
+                              curve: Curves.easeOutBack,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(items[i].icon, color: color, size: 22),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    items[i].label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: active
+                                          ? FontWeight.w800
+                                          : FontWeight.w600,
+                                      color: color,
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    );
-                  }),
-                ),
-              ],
+                      );
+                    }),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -2168,4 +2272,175 @@ class _ProfileInfoTile extends StatelessWidget {
       ),
     );
   }
+}
+
+class _HomeWalkthroughOverlay extends StatelessWidget {
+  final int step;
+  final List<({GlobalKey key, String title, String desc})> targets;
+  final VoidCallback onNext;
+  final VoidCallback onSkip;
+
+  const _HomeWalkthroughOverlay({
+    required this.step,
+    required this.targets,
+    required this.onNext,
+    required this.onSkip,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final current = targets[step];
+    final renderBox =
+        current.key.currentContext?.findRenderObject() as RenderBox?;
+    final Rect? targetRect = renderBox != null && renderBox.hasSize
+        ? renderBox.localToGlobal(Offset.zero) & renderBox.size
+        : null;
+
+    final screenHeight = MediaQuery.of(context).size.height;
+    final bool cardBelow =
+        targetRect == null || targetRect.center.dy < screenHeight * 0.55;
+
+    return Positioned.fill(
+      child: Material(
+        color: Colors.transparent,
+        child: Stack(
+          children: [
+            // Dimmed backdrop with glowing emerald highlight around target
+            GestureDetector(
+              onTap: onNext,
+              child: CustomPaint(
+                size: Size.infinite,
+                painter: _SpotlightPainter(targetRect: targetRect),
+              ),
+            ),
+
+            // Liquid Glass Tooltip Card
+            Positioned(
+              left: 20,
+              right: 20,
+              top: cardBelow && targetRect != null
+                  ? (targetRect.bottom + 14).clamp(80.0, screenHeight - 230)
+                  : null,
+              bottom: !cardBelow && targetRect != null
+                  ? (screenHeight - targetRect.top + 14).clamp(
+                      110.0,
+                      screenHeight - 230,
+                    )
+                  : (targetRect == null ? 130 : null),
+              child: _LiquidGlassContainer(
+                borderRadius: 24,
+                blur: 24,
+                opacity: 0.88,
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Step ${step + 1} of ${targets.length}',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF059669),
+                          ),
+                        ),
+                        GestureDetector(
+                          onTap: onSkip,
+                          child: const Text(
+                            'Skip',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF5F7A72),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      current.title,
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF0B2E26),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      current.desc,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        height: 1.4,
+                        color: Color(0xFF3E6B60),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF059669),
+                          foregroundColor: Colors.white,
+                          shape: const StadiumBorder(),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: 10,
+                          ),
+                        ),
+                        onPressed: onNext,
+                        child: Text(
+                          step == targets.length - 1 ? 'Done' : 'Next',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SpotlightPainter extends CustomPainter {
+  final Rect? targetRect;
+  const _SpotlightPainter({this.targetRect});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final fullPath = Path()..addRect(Offset.zero & size);
+    if (targetRect != null) {
+      final padded = targetRect!.inflate(6);
+      final cutout = Path()
+        ..addRRect(RRect.fromRectAndRadius(padded, const Radius.circular(24)));
+      final overlay = Path.combine(PathOperation.difference, fullPath, cutout);
+      canvas.drawPath(
+        overlay,
+        Paint()..color = const Color(0xFF0B2E26).withValues(alpha: 0.62),
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(padded, const Radius.circular(24)),
+        Paint()
+          ..color = const Color(0xFF34D399)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.5,
+      );
+    } else {
+      canvas.drawPath(
+        fullPath,
+        Paint()..color = const Color(0xFF0B2E26).withValues(alpha: 0.62),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SpotlightPainter oldDelegate) =>
+      oldDelegate.targetRect != targetRect;
 }
