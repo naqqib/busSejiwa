@@ -1,10 +1,8 @@
 name: Sync Malaysia Buses (data.gov.my)
 
 on:
-  schedule:
-    # Runs automatically every 30 minutes
-    - cron: "*/30 * * * *"
   workflow_dispatch:
+
 
 jobs:
   sync:
