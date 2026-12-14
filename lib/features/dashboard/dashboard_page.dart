@@ -7,6 +7,7 @@ import 'dashboard_service.dart';
 import 'live_monitoring/live_monitoring_page.dart';
 import 'coaching/coaching_page.dart';
 import 'violations/violations_page.dart';
+import 'export/export_page.dart';
 
 /// Operator & Admin Dashboard shell (proposal 5.1).
 /// Sections are placeholders now; each is built in its own step.
@@ -38,7 +39,7 @@ class _DashboardPageState extends State<DashboardPage> {
       case 2:
         return CoachingPage(user: widget.user);
       default:
-        return const _Placeholder('Compliance Export');
+        return ExportPage(user: widget.user);
     }
   }
 
