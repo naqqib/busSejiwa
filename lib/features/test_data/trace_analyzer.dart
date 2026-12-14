@@ -37,10 +37,11 @@ class TraceAnalyzer {
   final int harshCooldownSec;
   final RatingConfig ratingConfig;
 
-  /// temporary severity based on % over the limit
+  /// 20%+ over = danger, 50%+ over = critical
   static Severity severityFor(double excessPercent) {
-    if (excessPercent >= 30) return Severity.critical;
-    if (excessPercent >= 15) return Severity.danger;
+    final c = RatingConfig.standard;
+    if (excessPercent >= c.dangerPercent) return Severity.critical;
+    if (excessPercent >= c.fastPercent) return Severity.danger;
     return Severity.warning;
   }
 

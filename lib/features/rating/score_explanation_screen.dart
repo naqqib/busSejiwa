@@ -5,7 +5,6 @@ import '../../core/services/firestore_service.dart';
 import '../../core/utils/app_transitions.dart';
 import 'rating_service.dart';
 import 'score_explanation.dart';
-import 'widgets/rating_trend_chart.dart';
 
 /// "why this score?" page, opened from bus profile.
 /// recalculates when opened. if it fails we just show the saved rating
@@ -76,6 +75,17 @@ class _ScoreExplanationScreenState extends State<ScoreExplanationScreen> {
           }
           final data = snap.data!;
           final ex = data.explanation;
+
+          // no trips recorded yet, so show a message instead of a score
+          if (ex.notRated) {
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+              children: [
+                StaggeredEntrance(index: 0, child: _notRatedCard(ex)),
+              ],
+            );
+          }
+
           final accent = _bandColor(ex.band);
 
           return RefreshIndicator(
@@ -94,16 +104,6 @@ class _ScoreExplanationScreenState extends State<ScoreExplanationScreen> {
                 StaggeredEntrance(index: 1, child: _highlightsCard(ex)),
                 const SizedBox(height: 16),
                 StaggeredEntrance(index: 2, child: _breakdownCard(ex)),
-                const SizedBox(height: 16),
-                StaggeredEntrance(
-                  index: 3,
-                  child: _card(
-                    title: 'Rating trend',
-                    child: RatingTrendChart(points: data.trend),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                StaggeredEntrance(index: 4, child: _methodCard()),
               ],
             ),
           );
@@ -161,32 +161,124 @@ class _ScoreExplanationScreenState extends State<ScoreExplanationScreen> {
     );
   }
 
+  Widget _notRatedCard(ScoreExplanation ex) {
+    return _card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: const Icon(Icons.hourglass_empty_rounded,
+                    color: Color(0xFF475569)),
+              ),
+              const SizedBox(width: 12),
+              const Text(
+                'Not rated yet',
+                style: TextStyle(
+                    fontSize: 22, fontWeight: FontWeight.w900, color: _dark),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(ex.summary,
+              style: const TextStyle(fontSize: 13.5, height: 1.4, color: _dark)),
+          const SizedBox(height: 10),
+          for (final h in ex.highlights)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(top: 2),
+                    child: Icon(Icons.info_outline_rounded,
+                        size: 16, color: _primary),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(h,
+                        style: const TextStyle(
+                            fontSize: 13, height: 1.35, color: _dark)),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _highlightsCard(ScoreExplanation ex) {
     return _card(
       title: 'At a glance',
       child: Column(
-        children: ex.highlights
-            .map((h) => Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Padding(
-                        padding: EdgeInsets.only(top: 2),
-                        child: Icon(Icons.check_circle_outline_rounded,
-                            size: 16, color: _primary),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(h,
-                            style: const TextStyle(
-                                fontSize: 13, height: 1.35, color: _dark)),
-                      ),
-                    ],
-                  ),
-                ))
-            .toList(),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // big number tiles
+          Row(
+            children: [
+              for (var i = 0; i < ex.stats.length; i++) ...[
+                if (i > 0) const SizedBox(width: 8),
+                Expanded(child: _statTile(ex.stats[i])),
+              ],
+            ],
+          ),
+          const SizedBox(height: 12),
+          // short rule chips
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [for (final r in ex.rules) _ruleChip(r)],
+          ),
+        ],
       ),
+    );
+  }
+
+  Widget _statTile(GlanceStat s) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF4FBF8),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        children: [
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              s.value,
+              style: const TextStyle(
+                  fontSize: 22, fontWeight: FontWeight.w900, color: _dark),
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(s.label,
+              style: const TextStyle(
+                  fontSize: 12, fontWeight: FontWeight.w700, color: _primary)),
+          Text(s.period,
+              style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+        ],
+      ),
+    );
+  }
+
+  Widget _ruleChip(String text) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: _primary.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: Text(text,
+          style: const TextStyle(
+              fontSize: 11.5, fontWeight: FontWeight.w600, color: _primary)),
     );
   }
 
@@ -200,21 +292,6 @@ class _ScoreExplanationScreenState extends State<ScoreExplanationScreen> {
             if (item != ex.items.last) const Divider(height: 22),
           ],
         ],
-      ),
-    );
-  }
-
-  Widget _methodCard() {
-    return _card(
-      title: 'How the score works',
-      child: Text(
-        'Every bus starts at 100. Points are taken away for speeding events, '
-        'time spent above the limit, how far over the limit it went, harsh '
-        'braking or acceleration, and speeding on dangerous sections such as '
-        'sharp curves. Each is measured per 100 km so busy buses are compared '
-        'fairly, and recent trips count more than old ones. Scores are given '
-        'to buses, not to named drivers.',
-        style: TextStyle(fontSize: 12.5, height: 1.45, color: Colors.grey.shade700),
       ),
     );
   }
@@ -307,9 +384,6 @@ class _PenaltyRow extends StatelessWidget {
             valueColor: AlwaysStoppedAnimation<Color>(color),
           ),
         ),
-        const SizedBox(height: 6),
-        Text(item.detail ?? item.description,
-            style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
       ],
     );
   }

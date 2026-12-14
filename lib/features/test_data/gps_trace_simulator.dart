@@ -52,11 +52,12 @@ class DriverProfile {
   static const moderate = DriverProfile(
     name: 'moderate',
     cruiseFactor: 0.97,
-    speedingPer100Km: 4.0,
+    // speeds sometimes, score around 70 (yellow)
+    speedingPer100Km: 7.0,
     excessMin: 0.10,
     excessMax: 0.25,
-    episodeMinSec: 20,
-    episodeMaxSec: 60,
+    episodeMinSec: 60,
+    episodeMaxSec: 180,
     curveDiscipline: 0.95,
     harshPer100Km: 1.5,
   );
@@ -64,11 +65,12 @@ class DriverProfile {
   static const reckless = DriverProfile(
     name: 'reckless',
     cruiseFactor: 1.0,
-    speedingPer100Km: 4.0,
-    excessMin: 0.15,
-    excessMax: 0.35,
-    episodeMinSec: 20,
-    episodeMaxSec: 90,
+    // speeds a lot, score around 40 (red)
+    speedingPer100Km: 15.0,
+    excessMin: 0.20,
+    excessMax: 0.45,
+    episodeMinSec: 60,
+    episodeMaxSec: 180,
     curveDiscipline: 0.7,
     harshPer100Km: 3.0,
   );

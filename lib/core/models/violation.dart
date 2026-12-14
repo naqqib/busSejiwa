@@ -26,10 +26,14 @@ class Violation {
   /// How long the bus stayed above the limit (rating input: duration).
   final int durationSec;
   final Severity severity;
-  final String? roadName;
+ final String? roadName;
 
-  /// Sharp curve / hilly stretch etc. (rating input: high-risk-zone speeding).
+  /// sharp curve / hill. only for info, no points
   final bool highRiskZone;
+
+  /// road type from osm (motorway, trunk, primary...), null for old data
+  /// rating uses it to know how long speeding is allowed
+  final String? roadClass;
 
   const Violation({
     this.id = '',
@@ -44,6 +48,7 @@ class Violation {
     required this.severity,
     this.roadName,
     this.highRiskZone = false,
+    this.roadClass,
   });
 
   /// Rating input: overspeed magnitude.
@@ -63,6 +68,7 @@ class Violation {
         severity: Severity.values.asNameMap()[map['severity']] ?? Severity.warning,
         roadName: map['roadName'] as String?,
         highRiskZone: map['highRiskZone'] as bool? ?? false,
+        roadClass: map['roadClass'] as String?,
       );
 
   factory Violation.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) =>
@@ -80,5 +86,6 @@ class Violation {
         'severity': severity.name,
         'roadName': roadName,
         'highRiskZone': highRiskZone,
+        if (roadClass != null) 'roadClass': roadClass,
       };
 }
