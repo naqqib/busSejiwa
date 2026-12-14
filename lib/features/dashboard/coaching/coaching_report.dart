@@ -146,26 +146,31 @@ class BusReport {
     return out;
   }
 
+  /// Matches on parts of the penalty name, so it keeps working if the rating
+  /// code renames a penalty (for example highRiskZone -> highRisk).
   static String _penaltyAdvice(String key) {
-    switch (key) {
-      case 'frequency':
-        return 'The biggest score loss is how often speeding happens. Short, '
-            'regular reminders about posted limits may help.';
-      case 'duration':
-        return 'The biggest score loss is time spent over the limit. '
-            'Encourage drivers to correct their speed right after an alert.';
-      case 'magnitude':
-        return 'The biggest score loss is how far above the limit the bus '
-            'goes. Focus on avoiding extreme overspeed.';
-      case 'harshEvents':
-        return 'The biggest score loss is harsh braking or acceleration. '
-            'Coach smoother driving.';
-      case 'highRiskZone':
-        return 'The biggest score loss is speeding in high-risk zones. Focus '
-            'on curves and hills.';
-      default:
-        return 'Review the score explanation to see which behaviour costs the '
-            'most points.';
+    final k = key.toLowerCase();
+    if (k.contains('risk')) {
+      return 'The biggest score loss is speeding in high-risk zones. Focus '
+          'on curves and hills.';
     }
+    if (k.contains('harsh') || k.contains('brak') || k.contains('accel')) {
+      return 'The biggest score loss is harsh braking or acceleration. '
+          'Coach smoother driving.';
+    }
+    if (k.contains('magn') || k.contains('excess')) {
+      return 'The biggest score loss is how far above the limit the bus '
+          'goes. Focus on avoiding extreme overspeed.';
+    }
+    if (k.contains('dur')) {
+      return 'The biggest score loss is time spent over the limit. '
+          'Encourage drivers to correct their speed right after an alert.';
+    }
+    if (k.contains('freq')) {
+      return 'The biggest score loss is how often speeding happens. Short, '
+          'regular reminders about posted limits may help.';
+    }
+    return 'Review the score explanation to see which behaviour costs the '
+        'most points.';
   }
 }

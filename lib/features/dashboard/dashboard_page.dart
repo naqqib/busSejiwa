@@ -237,24 +237,30 @@ class _StatCard extends StatelessWidget {
   /// orange icon if admin needs to check
   final bool highlight;
 
-  @override
+    @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: 200,
+      width: 220,
       child: Card(
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Row(
             children: [
-              Icon(icon, size: 28, color: highlight ? Colors.orange : null),
+              Icon(icon, size: 28),
               const SizedBox(width: 12),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(value,
-                      style: Theme.of(context).textTheme.headlineSmall),
-                  Text(label),
-                ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(value,
+                        style: Theme.of(context).textTheme.headlineSmall),
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
               ),
             ],
           ),

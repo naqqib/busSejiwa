@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/models.dart';
 import '../../../core/services/firestore_service.dart';
-import '../../rating/rating_config.dart';
 import '../dashboard_service.dart';
 import '../widgets/severity_style.dart';
 import 'coaching_report.dart';
@@ -525,60 +524,57 @@ class _PenaltyBars extends StatelessWidget {
   final Map<String, double> penalties;
 
   static const _labels = {
-    PenaltyKey.frequency: 'Speeding frequency',
-    PenaltyKey.duration: 'Time over the limit',
-    PenaltyKey.magnitude: 'How far over the limit',
-    PenaltyKey.harshEvents: 'Harsh braking / acceleration',
-    PenaltyKey.highRiskZone: 'Speeding in high-risk zones',
+    'frequency': 'Speeding frequency',
+    'duration': 'Time over the limit',
+    'magnitude': 'How far over the limit',
+    'harshEvents': 'Harsh braking / acceleration',
+    'highRiskZone': 'Speeding in high-risk zones',
   };
 
-  double _cap(String key) {
-    const c = RatingConfig.standard;
-    switch (key) {
-      case PenaltyKey.frequency:
-        return c.frequencyCap;
-      case PenaltyKey.duration:
-        return c.durationCap;
-      case PenaltyKey.magnitude:
-        return c.magnitudeCap;
-      case PenaltyKey.harshEvents:
-        return c.harshCap;
-      case PenaltyKey.highRiskZone:
-        return c.highRiskCap;
-      default:
-        return 25;
-    }
+  /// Readable label even if the rating code renames or adds a penalty,
+  /// for example "highRiskZone" becomes "High risk zone".
+  static String _label(String key) {
+    final known = _labels[key];
+    if (known != null) return known;
+    final spaced = key.replaceAllMapped(
+      RegExp(r'([a-z])([A-Z])'),
+      (m) => '${m[1]} ${m[2]}',
+    );
+    if (spaced.isEmpty) return key;
+    return spaced[0].toUpperCase() + spaced.substring(1).toLowerCase();
   }
 
   @override
   Widget build(BuildContext context) {
+    // Biggest penalty first. Bars are relative to the biggest one.
+    final entries = penalties.entries.where((e) => e.value > 0).toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    if (entries.isEmpty) {
+      return const Text('No points were lost to penalties.');
+    }
+    final maxValue = entries.first.value;
+
     return Column(
       children: [
-        for (final key in PenaltyKey.all)
-          if (penalties.containsKey(key))
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 3),
-              child: Row(
-                children: [
-                  SizedBox(width: 210, child: Text(_labels[key] ?? key)),
-                  Expanded(
-                    child: LinearProgressIndicator(
-                      value: (_cap(key) <= 0
-                              ? 0.0
-                              : penalties[key]! / _cap(key))
-                          .clamp(0.0, 1.0),
-                      minHeight: 10,
-                    ),
+        for (final e in entries)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(
+              children: [
+                SizedBox(width: 210, child: Text(_label(e.key))),
+                Expanded(
+                  child: LinearProgressIndicator(
+                    value: (e.value / maxValue).clamp(0.0, 1.0),
+                    minHeight: 10,
                   ),
-                  SizedBox(
-                    width: 90,
-                    child: Text(
-                      '  -${penalties[key]!.toStringAsFixed(1)} pts',
-                    ),
-                  ),
-                ],
-              ),
+                ),
+                SizedBox(
+                  width: 90,
+                  child: Text('  -${e.value.toStringAsFixed(1)} pts'),
+                ),
+              ],
             ),
+          ),
       ],
     );
   }
