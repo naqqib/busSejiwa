@@ -5,6 +5,7 @@ import '../../core/services/auth_service.dart';
 import '../../core/services/firestore_service.dart';
 import 'dashboard_service.dart';
 import 'live_monitoring/live_monitoring_page.dart';
+import 'coaching/coaching_page.dart';
 import 'violations/violations_page.dart';
 
 /// Operator & Admin Dashboard shell (proposal 5.1).
@@ -35,7 +36,7 @@ class _DashboardPageState extends State<DashboardPage> {
       case 1:
         return ViolationsPage(user: widget.user);
       case 2:
-        return const _Placeholder('Coaching Reports');
+        return CoachingPage(user: widget.user);
       default:
         return const _Placeholder('Compliance Export');
     }
