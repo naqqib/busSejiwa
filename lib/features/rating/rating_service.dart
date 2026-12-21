@@ -48,6 +48,21 @@ class RatingService {
     return refreshRating(trip.busId);
   }
 
+  /// all saved ratings, live (for the bus safety page)
+  Stream<List<Rating>> streamAllRatings() => FirebaseFirestore.instance
+      .collection('ratings')
+      .snapshots()
+      .map((snap) => snap.docs.map(Rating.fromDoc).toList());
+
+  /// speeds a bus cant really do (gps mistakes), for admin to check.
+  /// these never count in the score
+  Stream<List<Violation>> streamImpossibleSpeeds() => FirebaseFirestore.instance
+      .collection('violations')
+      .where('speedKmh', isGreaterThan: _engine.config.maxRealSpeedKmh)
+      .snapshots()
+      .map((snap) => snap.docs.map(Violation.fromDoc).toList()
+        ..sort((a, b) => b.timestamp.compareTo(a.timestamp)));
+
   /// refresh many buses at once (for dashboard)
   Future<List<RatingResult>> refreshAll(Iterable<String> busIds) async {
     final out = <RatingResult>[];

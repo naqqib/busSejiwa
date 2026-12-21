@@ -403,65 +403,38 @@ void main() {
     expect(rating.trend.single.score, r.score);
   });
 
-  group('harsh braking: no points, flag only', () {
-    Trip hoursAgo(String id, int hours, int harsh) {
-      final start = now.subtract(Duration(hours: hours));
-      return Trip(
-        id: id,
-        busId: busId,
-        userId: 'u',
-        startTime: start,
-        endTime: start.add(const Duration(minutes: 30)),
-        status: TripStatus.completed,
-        distanceKm: 20,
-        avgGpsAccuracyM: 6,
-        harshEventCount: harsh,
-      );
-    }
-
+  group('harsh braking and curves are not used', () {
     test('harsh braking never takes points off', () {
-      final r = rate([hoursAgo('a', 2, 20)], []);
+      final r = rate([trip('a', daysAgo: 0, harsh: 20)], []);
       expect(r.score, 100);
     });
 
-    test('5 harsh events within 24 hours = flagged', () {
-      final r = rate([hoursAgo('a', 2, 3), hoursAgo('b', 10, 2)], []);
-      expect(r.harshEventsRecent, 5);
-      expect(r.harshFlagged, isTrue);
-      expect(r.toRating().harshFlagged, isTrue);
+    test('speeding on a curve is treated like any other speeding', () {
+      final normal = rate([trip('a')], [violation('a', sec: 90)]);
+      final curve = rate([trip('a')], [violation('a', sec: 90, highRisk: true)]);
+      expect(curve.score, normal.score);
+    });
+  });
+
+  group('impossible speeds (gps mistakes)', () {
+    test('198 km/h is ignored, no points lost', () {
+      final r = rate([trip('a', daysAgo: 0)],
+          [violation('a', daysAgo: 0, speed: 198, limit: 60, sec: 60)]);
+      expect(r.violationsCounted, 0);
+      expect(r.score, 100);
     });
 
-    test('4 harsh events within 24 hours = not flagged', () {
-      final r = rate([hoursAgo('a', 2, 4)], []);
-      expect(r.harshFlagged, isFalse);
+    test('150 km/h still counts (the max we believe)', () {
+      final r = rate([trip('a', daysAgo: 0)],
+          [violation('a', daysAgo: 0, speed: 150, limit: 80, sec: 5)]);
+      expect(r.violationsCounted, 1);
     });
 
-    test('many harsh events spread over days = not flagged', () {
-      final r = rate([
-        hoursAgo('a', 2, 2),
-        hoursAgo('b', 30, 3), // older than 24 h
-        hoursAgo('c', 60, 4),
-      ], []);
-      expect(r.harshEventsRecent, 2);
-      expect(r.harshFlagged, isFalse);
-    });
-
-    test('two phones on the same ride: harsh events counted once', () {
-      final start = now.subtract(const Duration(hours: 2));
-      Trip phone(String id) => Trip(
-            id: id,
-            busId: busId,
-            userId: id,
-            startTime: start,
-            endTime: start.add(const Duration(minutes: 30)),
-            status: TripStatus.completed,
-            distanceKm: 20,
-            avgGpsAccuracyM: 6,
-            harshEventCount: 3,
-          );
-      final r = rate([phone('p1'), phone('p2')], []);
-      expect(r.harshEventsRecent, 3);
-      expect(r.harshFlagged, isFalse);
+    test('isRealSpeed', () {
+      expect(engine.isRealSpeed(114.7), isTrue); // gerik crash speed
+      expect(engine.isRealSpeed(150), isTrue);
+      expect(engine.isRealSpeed(151), isFalse);
+      expect(engine.isRealSpeed(198), isFalse);
     });
   });
 

@@ -78,16 +78,6 @@ class DashboardService {
     return sum / ratings.length;
   }
 
-  /// buses with 5+ harsh braking in 24 h, admin checks them (naqqib)
-  Stream<List<Rating>> streamHarshFlaggedRatings() {
-    return _fs
-        .collection('ratings')
-        .where('harshFlagged', isEqualTo: true)
-        .snapshots()
-        .map((snap) => snap.docs.map(Rating.fromDoc).toList()
-          ..sort((a, b) => b.harshEventsRecent.compareTo(a.harshEventsRecent)));
-  }
-
   /// Most recently seen buses from the open-data sync (limit keeps Firestore
   /// reads low on the free plan).
   Stream<List<OpenDataBus>> streamOpenDataBuses({int limit = 100}) {

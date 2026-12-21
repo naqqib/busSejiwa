@@ -6,6 +6,7 @@ import '../../core/services/firestore_service.dart';
 import '../../core/utils/app_transitions.dart';
 import '../../core/widgets/liquid_glass.dart';
 import '../rating/score_explanation_screen.dart'; // Naqqib import for the score explanation screen
+import '../rating/rating_engine.dart';
 import '../rating/speed_severity.dart'; // naqqib: violation labels
 import '../rating/time_ago.dart'; // naqqib: "2 hours ago"
 import '../speed_alert/active_bus_session_controller.dart';
@@ -532,7 +533,11 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
             final seenIds = <String>{for (final v in demoViolations) v.id};
             final persisted = (snapshot.data ?? const <Violation>[])
                 .where((v) => !seenIds.contains(v.id));
+            // hide impossible speeds (gps mistakes like 198 km/h)
+            const engine = RatingEngine();
             final violations = [...demoViolations, ...persisted]
+                .where((v) => engine.isRealSpeed(v.speedKmh))
+                .toList()
               ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
 
             return Column(

@@ -182,7 +182,7 @@ class GpsTraceSimulator {
       } else {
         v = math.max(target, v - _brakeKmhPerSec * dt);
       }
-      v = v.clamp(0.0, 140.0).toDouble();
+      v = v.clamp(0.0, 120.0).toDouble(); // a real bus wont go faster than this
       if (episodeLeft > 0) episodeLeft -= dt;
 
       km = math.min(total, km + v * dt / 3600);
