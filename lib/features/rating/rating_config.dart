@@ -9,6 +9,7 @@ class RatingConfig {
     this.windowDays = 45,
     this.minExposureKm = 100,
     this.maxGpsAccuracyM = 30,
+    this.maxRealSpeedKmh = 150,
     this.minTripDuration = const Duration(minutes: 5),
     this.minTripDistanceKm = 2,
     this.fixedLimitKmh,
@@ -17,8 +18,6 @@ class RatingConfig {
     this.graceMainRoadSec = 120,
     this.graceStateRoadSec = 60,
     this.graceNormalSec = 30,
-    this.harshFlagWindow = const Duration(hours: 24),
-    this.harshFlagCount = 5,
     this.frequencyWeight = 3,
     this.frequencyCap = 40,
     this.durationWeight = 0.5,
@@ -46,6 +45,10 @@ class RatingConfig {
 
   // trips with bad gps or too short are not counted
   final double maxGpsAccuracyM;
+
+  /// max speed we believe for a bus (limiter is 90, gerik crash was 114.7).
+  /// above this = gps mistake, not counted, admin checks it (like 198)
+  final double maxRealSpeedKmh;
   final Duration minTripDuration;
   final double minTripDistanceKm;
 
@@ -71,10 +74,6 @@ class RatingConfig {
   final int graceStateRoadSec;
   final int graceNormalSec;
 
-  // harsh braking and curves dont take points (phone gps not accurate enough)
-  // we just flag the bus for admin if it has 5+ harsh events in 24 hours
-  final Duration harshFlagWindow;
-  final int harshFlagCount;
 
   // points lost, everything is per 100 km and each one has a max (cap)
   // all the caps add up to 100

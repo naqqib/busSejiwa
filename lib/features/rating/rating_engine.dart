@@ -38,8 +38,6 @@ class RatingResult {
     required this.distanceKm,
     required this.weightedDistanceKm,
     required this.calculatedAt,
-    this.harshEventsRecent = 0,
-    this.harshFlagged = false,
   });
 
   final String busId;
@@ -62,12 +60,6 @@ class RatingResult {
   /// distance after time decay, used for the per 100 km part
   final double weightedDistanceKm;
   final DateTime calculatedAt;
-
-  /// harsh events in last 24 h (no points, just for the flag)
-  final int harshEventsRecent;
-
-  /// too many harsh events, admin should check
-  final bool harshFlagged;
 
   bool get isProvisional => tripsCounted < Rating.minTripsForRating;
 
@@ -93,8 +85,6 @@ class RatingResult {
           RatingPoint(date: calculatedAt, score: score),
         ),
         updatedAt: calculatedAt,
-        harshEventsRecent: harshEventsRecent,
-        harshFlagged: harshFlagged,
       );
 }
 
@@ -102,7 +92,7 @@ class RatingResult {
 ///
 ///   score = 100 - (frequency + duration + magnitude)
 ///
-/// only speed takes points. harsh braking just flags the bus for admin.
+/// only speed takes points, harsh braking and curves are not used.
 /// no firebase here so its easy to test.
 /// everything is per 100 km so buses that drive a lot are not punished
 class RatingEngine {
@@ -116,6 +106,9 @@ class RatingEngine {
     if (days <= 0) return 1;
     return math.pow(0.5, days / config.halfLifeDays).toDouble();
   }
+
+  /// false = gps mistake (faster than any bus can go), ignore it
+  bool isRealSpeed(double speedKmh) => speedKmh <= config.maxRealSpeedKmh;
 
   /// limit for this event (road limit saved with it, or 60 if none)
   double limitFor(Violation v) => config.limitFrom(v.limitKmh);
@@ -209,8 +202,6 @@ class RatingEngine {
     final covered = <_Span>[];
     var distance = 0.0;
     var weightedDistance = 0.0;
-    final harshSince = at.subtract(config.harshFlagWindow);
-    var harshRecent = 0.0;
     var rides = 0;
     for (final t in sorted) {
       final span = _Span(t.startTime, t.endTime!);
@@ -225,19 +216,17 @@ class RatingEngine {
       final w = decayWeight(at.difference(t.startTime));
       distance += t.distanceKm * newPart;
       weightedDistance += w * t.distanceKm * newPart;
-      // harsh events in last 24 h, shared ride counts once
-      if (!t.startTime.isBefore(harshSince)) {
-        harshRecent += t.harshEventCount * newPart;
-      }
       _addSpan(covered, span);
     }
 
     // 3. speeding. same speeding from many phones = one event (average)
+    // impossible speeds (gps mistakes) are skipped
     final candidates = violations
         .where((v) =>
             v.busId == busId &&
             eligible.containsKey(v.tripId) &&
-            !v.timestamp.isBefore(windowStart))
+            !v.timestamp.isBefore(windowStart) &&
+            isRealSpeed(v.speedKmh))
         .toList()
       ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
     final events = _mergeSameEvent(candidates);
@@ -277,8 +266,6 @@ class RatingEngine {
           penalty(PenaltyKey.magnitude, excessPts, 1, config.magnitudeCap),
     };
 
-    // 5. harsh braking: no points, only flag for admin
-    final harshFlagged = harshRecent.round() >= config.harshFlagCount;
 
     final total = details.values.fold(0.0, (s, d) => s + d.points);
     final score = _round1((config.baseScore - total).clamp(0.0, config.baseScore).toDouble());
@@ -294,8 +281,6 @@ class RatingEngine {
       distanceKm: distance,
       weightedDistanceKm: weightedDistance,
       calculatedAt: at,
-      harshEventsRecent: harshRecent.round(),
-      harshFlagged: harshFlagged,
     );
   }
 
