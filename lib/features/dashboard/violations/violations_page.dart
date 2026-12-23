@@ -6,6 +6,7 @@ import '../../../core/models/models.dart';
 import '../../../core/services/firestore_service.dart';
 import '../dashboard_service.dart';
 import '../widgets/severity_style.dart';
+import '../widgets/speed_limit_sign.dart';
 
 enum _Range { today, last7, last30, all, custom }
 
@@ -342,7 +343,7 @@ class _ViolationsPageState extends State<ViolationsPage> {
                         DataCell(Text(_operatorName(v))),
                         DataCell(Text(v.roadName ?? 'Unknown road')),
                         DataCell(Text('${v.speedKmh.round()} km/h')),
-                        DataCell(Text('${v.limitKmh.round()} km/h')),
+                        DataCell(SpeedLimitSign(limit: v.limitKmh.round(), size: 30)),
                         DataCell(Text('+${v.excessKmh.round()} km/h')),
                         DataCell(Text('${v.durationSec} s')),
                         DataCell(SeverityChip(v.severity)),
@@ -466,7 +467,19 @@ class _ViolationDialog extends StatelessWidget {
               if ((bus?.route ?? '').isNotEmpty) row('Route', bus!.route),
               row('Road', v.roadName ?? 'Unknown road'),
               row('Speed', '${v.speedKmh.toStringAsFixed(1)} km/h'),
-              row('Limit', '${v.limitKmh.toStringAsFixed(0)} km/h'),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Row(
+                  children: [
+                    const SizedBox(
+                      width: 120,
+                      child: Text('Limit',
+                          style: TextStyle(fontWeight: FontWeight.w600)),
+                    ),
+                    SpeedLimitSign(limit: v.limitKmh.round(), size: 42),
+                  ],
+                ),
+              ),
               row(
                 'Excess',
                 '+${v.excessKmh.toStringAsFixed(1)} km/h '
