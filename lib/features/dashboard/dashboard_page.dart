@@ -3,14 +3,16 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/models/models.dart';
 import '../../core/services/auth_service.dart';
 import '../../core/services/firestore_service.dart';
-import 'dashboard_service.dart';
-import 'live_monitoring/live_monitoring_page.dart';
 import 'coaching/coaching_page.dart';
-import 'violations/violations_page.dart';
+import 'dashboard_service.dart';
 import 'export/export_page.dart';
+import 'live_monitoring/live_monitoring_page.dart';
+import 'theme/dashboard_theme.dart';
+import 'violations/violations_page.dart';
+import 'widgets/gantry_panel.dart';
 
-/// Operator & Admin Dashboard shell (proposal 5.1).
-/// Sections are placeholders now; each is built in its own step.
+/// Operator & Admin Dashboard shell (proposal 5.1): a green "gantry" header
+/// with the live figures, a rail for the four sections, and the page below.
 class DashboardPage extends StatefulWidget {
   const DashboardPage({super.key, required this.user});
   final AppUser user;
@@ -21,12 +23,13 @@ class DashboardPage extends StatefulWidget {
 
 class _DashboardPageState extends State<DashboardPage> {
   final _service = DashboardService();
+  late final ThemeData _theme = buildDashboardTheme();
   int _index = 0;
 
   static const _sections = <_Section>[
-    _Section('Live Monitoring', Icons.map_outlined),
+    _Section('Live monitoring', Icons.map_outlined),
     _Section('Violations', Icons.warning_amber_rounded),
-    _Section('Coaching Reports', Icons.school_outlined),
+    _Section('Coaching reports', Icons.school_outlined),
     _Section('Export', Icons.download_outlined),
   ];
 
@@ -45,58 +48,41 @@ class _DashboardPageState extends State<DashboardPage> {
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.of(context).size.width >= 800;
-    final roleLabel = widget.user.isAdmin ? 'Admin' : 'Operator';
+    final wide = MediaQuery.of(context).size.width >= 900;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('BusSejiwa Dashboard'),
-        actions: [
-          Center(
-            child: Text('${widget.user.name} · $roleLabel'),
-          ),
-          IconButton(
-            tooltip: 'Log out',
-            icon: const Icon(Icons.logout),
-            onPressed: () => AuthService().logout(),
-          ),
-        ],
-      ),
-      bottomNavigationBar: wide
-          ? null
-          : NavigationBar(
-              selectedIndex: _index,
-              onDestinationSelected: (i) => setState(() => _index = i),
-              destinations: [
-                for (final s in _sections)
-                  NavigationDestination(icon: Icon(s.icon), label: s.label),
-              ],
+    return Theme(
+      data: _theme,
+      child: Scaffold(
+        backgroundColor: DashColors.paper,
+        bottomNavigationBar: wide
+            ? null
+            : NavigationBar(
+                selectedIndex: _index,
+                onDestinationSelected: (i) => setState(() => _index = i),
+                destinations: [
+                  for (final s in _sections)
+                    NavigationDestination(icon: Icon(s.icon), label: s.label),
+                ],
+              ),
+        body: Column(
+          children: [
+            _Gantry(user: widget.user, service: _service, wide: wide),
+            Expanded(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (wide)
+                    _Rail(
+                      sections: _sections,
+                      index: _index,
+                      onSelect: (i) => setState(() => _index = i),
+                    ),
+                  Expanded(child: _body()),
+                ],
+              ),
             ),
-      body: Row(
-        children: [
-          if (wide)
-            NavigationRail(
-              selectedIndex: _index,
-              labelType: NavigationRailLabelType.all,
-              onDestinationSelected: (i) => setState(() => _index = i),
-              destinations: [
-                for (final s in _sections)
-                  NavigationRailDestination(
-                    icon: Icon(s.icon),
-                    label: Text(s.label),
-                  ),
-              ],
-            ),
-          Expanded(
-            child: Column(
-              children: [
-                _SummaryHeader(service: _service),
-                const Divider(height: 1),
-                Expanded(child: _body()),
-              ],
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -108,63 +94,189 @@ class _Section {
   final IconData icon;
 }
 
-class _Placeholder extends StatelessWidget {
-  const _Placeholder(this.text);
-  final String text;
+// ------------------------------------------------------------------ header
 
-  @override
-  Widget build(BuildContext context) => Center(child: Text(text));
-}
+class _Gantry extends StatelessWidget {
+  const _Gantry({
+    required this.user,
+    required this.service,
+    required this.wide,
+  });
 
-/// Active buses, alerts today, average fleet score.
-class _SummaryHeader extends StatelessWidget {
-  const _SummaryHeader({required this.service});
+  final AppUser user;
   final DashboardService service;
+  final bool wide;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Wrap(
-        spacing: 16,
-        runSpacing: 16,
-        children: [
-          StreamBuilder<List<Trip>>(
-            stream: FirestoreService().streamActiveTrips(),
-            builder: (_, s) => _StatCard(
-              label: 'Active trips',
-              value: s.hasData ? '${s.data!.length}' : '…',
-              icon: Icons.directions_bus,
+    final brand = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: DashColors.yellow,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: const Icon(Icons.directions_bus_filled, color: DashColors.green),
+        ),
+        const SizedBox(width: 12),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'BusSejiwa',
+              style: dashDisplay(
+                size: 22,
+                weight: FontWeight.w800,
+                color: Colors.white,
+              ),
+            ),
+            Text(
+              user.isAdmin ? 'Admin console' : 'Operator console',
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.8),
+                fontSize: 12.5,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+
+    final account = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: Text(
+            user.name,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w600,
             ),
           ),
+        ),
+        IconButton(
+          tooltip: 'Log out',
+          color: Colors.white,
+          icon: const Icon(Icons.logout),
+          onPressed: () => AuthService().logout(),
+        ),
+      ],
+    );
+
+    final kpis = _Kpis(service: service);
+
+    return Material(
+      color: DashColors.green,
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          child: wide
+              ? Row(
+                  children: [
+                    brand,
+                    const SizedBox(width: 28),
+                    Expanded(child: kpis),
+                    const SizedBox(width: 16),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 220),
+                      child: account,
+                    ),
+                  ],
+                )
+              : Column(
+                  children: [
+                    Row(
+                      children: [
+                        brand,
+                        const Spacer(),
+                        Flexible(child: account),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    kpis,
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Live trips, violations today, harsh braking flags, average fleet score.
+/// The streams are created once, so switching sections does not reset them.
+class _Kpis extends StatefulWidget {
+  const _Kpis({required this.service});
+  final DashboardService service;
+
+  @override
+  State<_Kpis> createState() => _KpisState();
+}
+
+class _KpisState extends State<_Kpis> {
+  late final Stream<List<Trip>> _trips = FirestoreService().streamActiveTrips();
+  late final Stream<int> _violationsToday = widget.service.violationsTodayCount();
+  late final Stream<List<Rating>> _harsh =
+      widget.service.streamHarshFlaggedRatings();
+  late final Future<double?> _avgScore = widget.service.averageFleetScore();
+
+  @override
+  Widget build(BuildContext context) {
+    const gap = SizedBox(width: 12);
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          StreamBuilder<List<Trip>>(
+            stream: _trips,
+            builder: (_, s) {
+              // same rule as the live map: a trip left "active" for 6 hours
+              // or more is treated as abandoned
+              final live = s.data
+                  ?.where((t) =>
+                      DateTime.now().difference(t.startTime) <
+                      const Duration(hours: 6))
+                  .length;
+              return GantryPanel(
+                label: 'Live trips',
+                value: live == null ? '…' : '$live',
+                icon: Icons.directions_bus,
+              );
+            },
+          ),
+          gap,
           StreamBuilder<int>(
-            stream: service.violationsTodayCount(),
-            builder: (_, s) => _StatCard(
+            stream: _violationsToday,
+            builder: (_, s) => GantryPanel(
               label: 'Violations today',
               value: s.hasData ? '${s.data}' : '…',
               icon: Icons.warning_amber_rounded,
             ),
           ),
+          gap,
           // naqqib: harsh braking flags
           StreamBuilder<List<Rating>>(
-            stream: service.streamHarshFlaggedRatings(),
-            builder: (context, s) => InkWell(
-              borderRadius: BorderRadius.circular(12),
+            stream: _harsh,
+            builder: (context, s) => GantryPanel(
+              label: 'Harsh braking flags',
+              value: s.hasData ? '${s.data!.length}' : '…',
+              icon: Icons.flag_outlined,
+              alert: s.data?.isNotEmpty ?? false,
               onTap: (s.data?.isNotEmpty ?? false)
                   ? () => _showHarshFlags(context, s.data!)
                   : null,
-              child: _StatCard(
-                label: 'Harsh braking flags',
-                value: s.hasData ? '${s.data!.length}' : '…',
-                icon: Icons.flag_outlined,
-                highlight: s.data?.isNotEmpty ?? false,
-              ),
             ),
           ),
+          gap,
           FutureBuilder<double?>(
-            future: service.averageFleetScore(),
-            builder: (_, s) => _StatCard(
-              label: 'Avg fleet score',
+            future: _avgScore,
+            builder: (_, s) => GantryPanel(
+              label: 'Average fleet score',
               value: s.connectionState != ConnectionState.done
                   ? '…'
                   : (s.data == null ? 'N/A' : s.data!.toStringAsFixed(1)),
@@ -172,6 +284,95 @@ class _SummaryHeader extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+// -------------------------------------------------------------------- rail
+
+class _Rail extends StatelessWidget {
+  const _Rail({
+    required this.sections,
+    required this.index,
+    required this.onSelect,
+  });
+
+  final List<_Section> sections;
+  final int index;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 104,
+      color: DashColors.greenDark,
+      child: Column(
+        children: [
+          const SizedBox(height: 8),
+          for (var i = 0; i < sections.length; i++)
+            _RailItem(
+              section: sections[i],
+              selected: i == index,
+              onTap: () => onSelect(i),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The current section carries a centre-line yellow marker.
+class _RailItem extends StatelessWidget {
+  const _RailItem({
+    required this.section,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final _Section section;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        height: 76,
+        decoration: BoxDecoration(
+          color: selected ? Colors.white.withValues(alpha: 0.09) : null,
+          border: Border(
+            left: BorderSide(
+              color: selected ? DashColors.yellow : Colors.transparent,
+              width: 4,
+            ),
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              section.icon,
+              size: 24,
+              color: selected ? Colors.white : Colors.white70,
+            ),
+            const SizedBox(height: 6),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Text(
+                section.label,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.15,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? Colors.white : Colors.white70,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -222,51 +423,4 @@ void _showHarshFlags(BuildContext context, List<Rating> flagged) {
       ),
     ),
   );
-}
-
-class _StatCard extends StatelessWidget {
-  const _StatCard({
-    required this.label,
-    required this.value,
-    required this.icon,
-    this.highlight = false,
-  });
-  final String label;
-  final String value;
-  final IconData icon;
-
-  /// orange icon if admin needs to check
-  final bool highlight;
-
-    @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 220,
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: [
-              Icon(icon, size: 28),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(value,
-                        style: Theme.of(context).textTheme.headlineSmall),
-                    Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }

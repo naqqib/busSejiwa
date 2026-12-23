@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/models/models.dart';
 import '../../../core/services/firestore_service.dart';
 import '../dashboard_service.dart';
+import '../widgets/speed_limit_sign.dart';
 import 'live_demo_simulator.dart';
 
 /// Live Bus Monitoring (proposal 5.1): live positions on an OpenStreetMap
@@ -368,12 +369,13 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
             ),
             title: Text(
               '${_buses[v.busId]?.plateNumber ?? v.busId} · '
-              '${v.speedKmh.round()} / ${v.limitKmh.round()} km/h',
+              '${v.speedKmh.round()} km/h',
             ),
             subtitle: Text(
-              '${v.severity.name.toUpperCase()} · '
+              '${v.severity.name[0].toUpperCase()}${v.severity.name.substring(1)} · '
               '${v.roadName ?? 'Unknown road'} · ${_ago(v.timestamp)}',
             ),
+            trailing: SpeedLimitSign(limit: v.limitKmh.round(), size: 32),
             onTap: () => _map.move(
               LatLng(v.location.latitude, v.location.longitude),
               13,
