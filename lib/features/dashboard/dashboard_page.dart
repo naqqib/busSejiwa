@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/models/models.dart';
 import '../../core/services/auth_service.dart';
 import '../../core/services/firestore_service.dart';
+import '../rating/bus_safety_page.dart';
+import '../rating/rating_service.dart';
 import 'coaching/coaching_page.dart';
 import 'dashboard_service.dart';
 import 'export/export_page.dart';
@@ -29,6 +31,7 @@ class _DashboardPageState extends State<DashboardPage> {
   static const _sections = <_Section>[
     _Section('Live monitoring', Icons.map_outlined),
     _Section('Violations', Icons.warning_amber_rounded),
+    _Section('Bus Safety', Icons.speed_rounded),
     _Section('Coaching reports', Icons.school_outlined),
     _Section('Export', Icons.download_outlined),
   ];
@@ -40,6 +43,8 @@ class _DashboardPageState extends State<DashboardPage> {
       case 1:
         return ViolationsPage(user: widget.user);
       case 2:
+        return BusSafetyPage(user: widget.user);
+      case 3:
         return CoachingPage(user: widget.user);
       default:
         return ExportPage(user: widget.user);
@@ -221,8 +226,9 @@ class _Kpis extends StatefulWidget {
 class _KpisState extends State<_Kpis> {
   late final Stream<List<Trip>> _trips = FirestoreService().streamActiveTrips();
   late final Stream<int> _violationsToday = widget.service.violationsTodayCount();
-  late final Stream<List<Rating>> _harsh =
-      widget.service.streamHarshFlaggedRatings();
+  late final Stream<List<Rating>> _ratings = RatingService().streamAllRatings();
+  late final Stream<List<Violation>> _impossible =
+      RatingService().streamImpossibleSpeeds();
   late final Future<double?> _avgScore = widget.service.averageFleetScore();
 
   @override
@@ -259,17 +265,30 @@ class _KpisState extends State<_Kpis> {
             ),
           ),
           gap,
-          // naqqib: harsh braking flags
+          // buses with score under 60, full list in the Bus Safety tab
           StreamBuilder<List<Rating>>(
-            stream: _harsh,
-            builder: (context, s) => GantryPanel(
-              label: 'Harsh braking flags',
+            stream: _ratings,
+            builder: (_, s) {
+              final speeding = s.data
+                  ?.where((r) => r.tripsCounted > 0 && r.score < 60)
+                  .length;
+              return GantryPanel(
+                label: 'Speeding buses',
+                value: speeding == null ? '…' : '$speeding',
+                icon: Icons.speed_rounded,
+                alert: (speeding ?? 0) > 0,
+              );
+            },
+          ),
+          gap,
+          // speeds over 150 km/h, checked in the Bus Safety tab
+          StreamBuilder<List<Violation>>(
+            stream: _impossible,
+            builder: (_, s) => GantryPanel(
+              label: 'Speeds to check',
               value: s.hasData ? '${s.data!.length}' : '…',
-              icon: Icons.flag_outlined,
-              alert: s.data?.isNotEmpty ?? false,
-              onTap: (s.data?.isNotEmpty ?? false)
-                  ? () => _showHarshFlags(context, s.data!)
-                  : null,
+              icon: Icons.report_gmailerrorred_rounded,
+              alert: (s.data?.length ?? 0) > 0,
             ),
           ),
           gap,
@@ -376,51 +395,4 @@ class _RailItem extends StatelessWidget {
       ),
     );
   }
-}
-
-/// list of flagged buses (no points taken, just a warning)
-void _showHarshFlags(BuildContext context, List<Rating> flagged) {
-  final db = FirestoreService();
-  showModalBottomSheet<void>(
-    context: context,
-    builder: (_) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
-            child: Text(
-              'Harsh braking flags',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-            ),
-          ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Text(
-              '5 or more harsh braking / acceleration events within 24 hours. '
-              'Not counted in the score (phone GPS can be wrong), please check.',
-            ),
-          ),
-          Flexible(
-            child: ListView(
-              shrinkWrap: true,
-              children: [
-                for (final r in flagged)
-                  FutureBuilder<Bus?>(
-                    future: db.getBusById(r.busId),
-                    builder: (_, b) => ListTile(
-                      leading: const Icon(Icons.flag, color: Colors.orange),
-                      title: Text(b.data?.plateNumber ?? r.busId),
-                      subtitle: Text(b.data?.operatorName ?? ''),
-                      trailing: Text('${r.harshEventsRecent} in 24 h'),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
 }

@@ -332,7 +332,6 @@ class DemoRatingCalculator {
     final updatedTripsCounted = hasActivity
         ? baselineRating.tripsCounted + 1
         : baselineRating.tripsCounted;
-    final harshRecent = baselineRating.harshEventsRecent + harshEventCount;
 
     return Rating(
       busId: baselineRating.busId,
@@ -346,8 +345,6 @@ class DemoRatingCalculator {
         RatingPoint(date: at, score: score),
       ),
       updatedAt: at,
-      harshEventsRecent: harshRecent,
-      harshFlagged: harshRecent >= engine.config.harshFlagCount,
     );
   }
 
