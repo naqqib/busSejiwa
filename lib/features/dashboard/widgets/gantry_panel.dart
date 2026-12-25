@@ -12,6 +12,7 @@ class GantryPanel extends StatelessWidget {
     required this.value,
     required this.icon,
     this.alert = false,
+    this.hint,
     this.onTap,
   });
 
@@ -19,6 +20,9 @@ class GantryPanel extends StatelessWidget {
   final String value;
   final IconData icon;
   final bool alert;
+
+  /// small grey line under the label that says what the number means
+  final String? hint;
   final VoidCallback? onTap;
 
   @override
@@ -42,7 +46,7 @@ class GantryPanel extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, color: accent, size: 24),
+              Icon(icon, color: accent, size: 26),
               const SizedBox(width: 10),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -60,10 +64,19 @@ class GantryPanel extends StatelessWidget {
                   Text(
                     label,
                     style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.88),
-                      fontSize: 12.5,
+                      color: Colors.white.withValues(alpha: 0.95),
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
+                  if (hint != null)
+                    Text(
+                      hint!,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.65),
+                        fontSize: 11,
+                      ),
+                    ),
                 ],
               ),
             ],

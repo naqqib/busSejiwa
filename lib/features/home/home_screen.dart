@@ -791,7 +791,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                             iconColor: Color(0xFFD97706),
                                             iconBg: Color(0xFFFEF3C7),
                                             label: 'Telemetry',
-                                            value: 'data.gov.my',
+                                            value: 'Passenger GPS',
                                           ),
                                         ),
                                       ],
@@ -1105,7 +1105,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   const SnackBar(
                                     content: Text(
-                                      'Seeded 3 demo buses (WXY 1234, PNQ 5678, JDT 9012)!',
+                                      'Seeded 10 demo buses (5 Rapid + 5 express)!',
                                     ),
                                   ),
                                 );

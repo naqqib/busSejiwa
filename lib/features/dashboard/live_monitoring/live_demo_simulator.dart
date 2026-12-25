@@ -57,6 +57,7 @@ class LiveDemoSimulator {
         userId: uid,
         startTime: now,
         lastLocation: GeoPoint(first.lat, first.lng),
+        lastUpdateAt: now,
       ).toMap(),
       'simulated': true,
     });
@@ -74,6 +75,7 @@ class LiveDemoSimulator {
           await tripRef.update({
             'lastLocation': GeoPoint(s.lat, s.lng),
             'lastSpeedKmh': s.speedKmh,
+            'lastUpdateAt': Timestamp.fromDate(t),
           });
         }
 

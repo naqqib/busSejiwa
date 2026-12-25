@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/models.dart';
 import '../../core/services/auth_service.dart';
 import '../../core/services/firestore_service.dart';
+import '../../core/utils/live_trips.dart';
 import '../rating/bus_safety_page.dart';
 import '../rating/rating_service.dart';
 import 'coaching/coaching_page.dart';
@@ -29,11 +32,16 @@ class _DashboardPageState extends State<DashboardPage> {
   int _index = 0;
 
   static const _sections = <_Section>[
-    _Section('Live monitoring', Icons.map_outlined),
-    _Section('Violations', Icons.warning_amber_rounded),
-    _Section('Bus Safety', Icons.speed_rounded),
-    _Section('Coaching reports', Icons.school_outlined),
-    _Section('Export', Icons.download_outlined),
+    _Section('Live monitoring', Icons.map_outlined,
+        'Which buses have a passenger on board right now, and any speeding.'),
+    _Section('Violations', Icons.warning_amber_rounded,
+        'Every speeding event logged by passengers\' phones. Filter by date, level or operator.'),
+    _Section('Bus Safety', Icons.speed_rounded,
+        'Safety score of each bus (100 = never speeds). Worst buses first.'),
+    _Section('Coaching reports', Icons.school_outlined,
+        'What each driver did wrong and what to tell them.'),
+    _Section('Export', Icons.download_outlined,
+        'Download a compliance summary as CSV or PDF.'),
   ];
 
   Widget _body() {
@@ -71,7 +79,12 @@ class _DashboardPageState extends State<DashboardPage> {
               ),
         body: Column(
           children: [
-            _Gantry(user: widget.user, service: _service, wide: wide),
+            _Gantry(
+              user: widget.user,
+              service: _service,
+              wide: wide,
+              onOpen: (i) => setState(() => _index = i),
+            ),
             Expanded(
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -82,7 +95,15 @@ class _DashboardPageState extends State<DashboardPage> {
                       index: _index,
                       onSelect: (i) => setState(() => _index = i),
                     ),
-                  Expanded(child: _body()),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _PageTitle(section: _sections[_index]),
+                        Expanded(child: _body()),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -94,9 +115,46 @@ class _DashboardPageState extends State<DashboardPage> {
 }
 
 class _Section {
-  const _Section(this.label, this.icon);
+  const _Section(this.label, this.icon, this.about);
   final String label;
   final IconData icon;
+
+  /// one line under the page title so it's clear what the page is for
+  final String about;
+}
+
+class _PageTitle extends StatelessWidget {
+  const _PageTitle({required this.section});
+  final _Section section;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(bottom: BorderSide(color: DashColors.line)),
+      ),
+      child: Row(
+        children: [
+          Icon(section.icon, color: DashColors.green, size: 26),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(section.label, style: dashDisplay(size: 20)),
+                Text(
+                  section.about,
+                  style: const TextStyle(color: DashColors.muted, fontSize: 13),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 // ------------------------------------------------------------------ header
@@ -106,11 +164,13 @@ class _Gantry extends StatelessWidget {
     required this.user,
     required this.service,
     required this.wide,
+    required this.onOpen,
   });
 
   final AppUser user;
   final DashboardService service;
   final bool wide;
+  final ValueChanged<int> onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -173,7 +233,7 @@ class _Gantry extends StatelessWidget {
       ],
     );
 
-    final kpis = _Kpis(service: service);
+    final kpis = _Kpis(service: service, onOpen: onOpen);
 
     return Material(
       color: DashColors.green,
@@ -213,11 +273,12 @@ class _Gantry extends StatelessWidget {
   }
 }
 
-/// Live trips, violations today, harsh braking flags, average fleet score.
+/// The 5 numbers on the green header. Tap one to open its page.
 /// The streams are created once, so switching sections does not reset them.
 class _Kpis extends StatefulWidget {
-  const _Kpis({required this.service});
+  const _Kpis({required this.service, required this.onOpen});
   final DashboardService service;
+  final ValueChanged<int> onOpen;
 
   @override
   State<_Kpis> createState() => _KpisState();
@@ -229,7 +290,22 @@ class _KpisState extends State<_Kpis> {
   late final Stream<List<Rating>> _ratings = RatingService().streamAllRatings();
   late final Stream<List<Violation>> _impossible =
       RatingService().streamImpossibleSpeeds();
-  late final Future<double?> _avgScore = widget.service.averageFleetScore();
+  Timer? _tick;
+
+  @override
+  void initState() {
+    super.initState();
+    // live count uses a 2 min window, so re-check now and then
+    _tick = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -238,20 +314,17 @@ class _KpisState extends State<_Kpis> {
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
+          // same rule as the live map
           StreamBuilder<List<Trip>>(
             stream: _trips,
             builder: (_, s) {
-              // same rule as the live map: a trip left "active" for 6 hours
-              // or more is treated as abandoned
-              final live = s.data
-                  ?.where((t) =>
-                      DateTime.now().difference(t.startTime) <
-                      const Duration(hours: 6))
-                  .length;
+              final live = s.hasData ? LiveTrips.byBus(s.data!).length : null;
               return GantryPanel(
-                label: 'Live trips',
+                label: 'Buses live now',
+                hint: 'passenger on board',
                 value: live == null ? '…' : '$live',
                 icon: Icons.directions_bus,
+                onTap: () => widget.onOpen(0),
               );
             },
           ),
@@ -259,24 +332,47 @@ class _KpisState extends State<_Kpis> {
           StreamBuilder<int>(
             stream: _violationsToday,
             builder: (_, s) => GantryPanel(
-              label: 'Violations today',
+              label: 'Speeding alerts',
+              hint: 'today',
               value: s.hasData ? '${s.data}' : '…',
               icon: Icons.warning_amber_rounded,
+              alert: (s.data ?? 0) > 0,
+              onTap: () => widget.onOpen(1),
             ),
           ),
           gap,
-          // buses with score under 60, full list in the Bus Safety tab
           StreamBuilder<List<Rating>>(
             stream: _ratings,
             builder: (_, s) {
-              final speeding = s.data
-                  ?.where((r) => r.tripsCounted > 0 && r.score < 60)
-                  .length;
-              return GantryPanel(
-                label: 'Speeding buses',
-                value: speeding == null ? '…' : '$speeding',
-                icon: Icons.speed_rounded,
-                alert: (speeding ?? 0) > 0,
+              final rated = s.data?.where((r) => r.tripsCounted > 0).toList();
+              final risky = rated?.where((r) => r.score < 60).length;
+              final avg = (rated == null || rated.isEmpty)
+                  ? null
+                  : rated.fold<double>(0, (a, r) => a + r.score) / rated.length;
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  GantryPanel(
+                    label: 'High-risk buses',
+                    hint: 'score under 60',
+                    value: risky == null ? '…' : '$risky',
+                    icon: Icons.speed_rounded,
+                    alert: (risky ?? 0) > 0,
+                    onTap: () => widget.onOpen(2),
+                  ),
+                  gap,
+                  GantryPanel(
+                    label: 'Fleet safety score',
+                    hint: rated == null
+                        ? 'out of 100'
+                        : 'average of ${rated.length} rated bus(es)',
+                    value: s.hasData
+                        ? (avg == null ? 'N/A' : avg.toStringAsFixed(0))
+                        : '…',
+                    icon: Icons.shield_outlined,
+                    onTap: () => widget.onOpen(2),
+                  ),
+                ],
               );
             },
           ),
@@ -285,21 +381,12 @@ class _KpisState extends State<_Kpis> {
           StreamBuilder<List<Violation>>(
             stream: _impossible,
             builder: (_, s) => GantryPanel(
-              label: 'Speeds to check',
+              label: 'GPS errors to check',
+              hint: 'over 150 km/h, not scored',
               value: s.hasData ? '${s.data!.length}' : '…',
               icon: Icons.report_gmailerrorred_rounded,
               alert: (s.data?.length ?? 0) > 0,
-            ),
-          ),
-          gap,
-          FutureBuilder<double?>(
-            future: _avgScore,
-            builder: (_, s) => GantryPanel(
-              label: 'Average fleet score',
-              value: s.connectionState != ConnectionState.done
-                  ? '…'
-                  : (s.data == null ? 'N/A' : s.data!.toStringAsFixed(1)),
-              icon: Icons.shield_outlined,
+              onTap: () => widget.onOpen(2),
             ),
           ),
         ],
