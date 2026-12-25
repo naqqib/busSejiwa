@@ -1,10 +1,10 @@
 {
   "name": "scripts",
   "version": "1.0.0",
-  "description": "",
+  "description": "Firestore admin scripts for BusSejiwa",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "reset-demo": "node reset_demo_buses.mjs"
   },
   "keywords": [],
   "author": "",
@@ -12,8 +12,6 @@
   "type": "commonjs",
   "dependencies": {
     "@google-cloud/firestore": "^9.4.1",
-    "adm-zip": "^0.6.1",
-    "firebase-admin": "^14.5.1",
-    "gtfs-realtime-bindings": "^3.0.0"
+    "firebase-admin": "^14.5.1"
   }
 }

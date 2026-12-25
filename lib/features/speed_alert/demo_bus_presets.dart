@@ -105,7 +105,7 @@ class FeaturedDemoBuses {
     operatorName: 'Utara Liner Express',
     model: 'Volvo B11R',
     route: 'Jertih → Tanjung Malim (East-West Highway)',
-    busType: BusType.charter,
+    busType: BusType.express,
     baselineScore: 94.0,
     baselinePenalties: {
       PenaltyKey.frequency: 4.5,

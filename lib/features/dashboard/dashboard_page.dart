@@ -1,20 +1,24 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/models.dart';
 import '../../core/services/auth_service.dart';
 import '../../core/services/firestore_service.dart';
+import '../../core/utils/live_trips.dart';
 import '../rating/bus_safety_page.dart';
 import '../rating/rating_service.dart';
 import 'coaching/coaching_page.dart';
 import 'dashboard_service.dart';
 import 'export/export_page.dart';
 import 'live_monitoring/live_monitoring_page.dart';
+import 'buses/bus_list_page.dart';
 import 'theme/dashboard_theme.dart';
 import 'violations/violations_page.dart';
-import 'widgets/gantry_panel.dart';
 
-/// Operator & Admin Dashboard shell (proposal 5.1): a green "gantry" header
-/// with the live figures, a rail for the four sections, and the page below.
+/// Operator & Admin Dashboard shell (proposal 5.1).
+/// Left sidebar menu, white main panel with a breadcrumb bar, and an
+/// Overview page (summary cards + live map) like a clean admin template.
 class DashboardPage extends StatefulWidget {
   const DashboardPage({super.key, required this.user});
   final AppUser user;
@@ -24,28 +28,38 @@ class DashboardPage extends StatefulWidget {
 }
 
 class _DashboardPageState extends State<DashboardPage> {
-  final _service = DashboardService();
   late final ThemeData _theme = buildDashboardTheme();
   int _index = 0;
 
   static const _sections = <_Section>[
-    _Section('Live monitoring', Icons.map_outlined),
-    _Section('Violations', Icons.warning_amber_rounded),
-    _Section('Bus Safety', Icons.speed_rounded),
-    _Section('Coaching reports', Icons.school_outlined),
-    _Section('Export', Icons.download_outlined),
+    _Section('Overview', Icons.space_dashboard_outlined,
+        'Live map of buses with a passenger on board, plus today\'s numbers.'),
+    _Section('Violations', Icons.warning_amber_rounded,
+        'Every speeding event recorded by passengers.'),
+    _Section('Bus Safety', Icons.shield_outlined,
+        'Safety score of each bus (100 = never speeds). Worst buses first.'),
+    _Section('Coaching reports', Icons.school_outlined,
+        'What each bus did wrong and what to tell the driver.'),
+    _Section('Bus list', Icons.directions_bus_outlined,
+        'Every bus in the dataset, with its QR.'),
+    _Section('Export', Icons.download_outlined,
+        'Download a compliance summary as CSV or PDF.'),
   ];
+
+  void _open(int i) => setState(() => _index = i);
 
   Widget _body() {
     switch (_index) {
       case 0:
-        return LiveMonitoringPage(user: widget.user);
+        return _OverviewPage(user: widget.user, onOpen: _open);
       case 1:
         return ViolationsPage(user: widget.user);
       case 2:
         return BusSafetyPage(user: widget.user);
       case 3:
         return CoachingPage(user: widget.user);
+      case 4:
+        return BusListPage(user: widget.user);
       default:
         return ExportPage(user: widget.user);
     }
@@ -53,7 +67,39 @@ class _DashboardPageState extends State<DashboardPage> {
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.of(context).size.width >= 900;
+    final wide = MediaQuery.of(context).size.width >= 1000;
+    final section = _sections[_index];
+
+    final panel = Container(
+      margin: wide
+          ? const EdgeInsets.fromLTRB(0, 12, 12, 12)
+          : EdgeInsets.zero,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(wide ? 20 : 0),
+        border: Border.all(color: DashColors.line),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0D0B2E26),
+            blurRadius: 24,
+            offset: Offset(0, 8),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _TopBar(
+            user: widget.user,
+            section: section,
+            onOpenAlerts: () => _open(1),
+          ),
+          if (_index != 0) _PageTitle(section: section),
+          Expanded(child: _body()),
+        ],
+      ),
+    );
 
     return Theme(
       data: _theme,
@@ -63,30 +109,27 @@ class _DashboardPageState extends State<DashboardPage> {
             ? null
             : NavigationBar(
                 selectedIndex: _index,
-                onDestinationSelected: (i) => setState(() => _index = i),
+                onDestinationSelected: _open,
                 destinations: [
                   for (final s in _sections)
                     NavigationDestination(icon: Icon(s.icon), label: s.label),
                 ],
               ),
-        body: Column(
-          children: [
-            _Gantry(user: widget.user, service: _service, wide: wide),
-            Expanded(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (wide)
-                    _Rail(
+        body: SafeArea(
+          child: wide
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _Sidebar(
+                      user: widget.user,
                       sections: _sections,
                       index: _index,
-                      onSelect: (i) => setState(() => _index = i),
+                      onSelect: _open,
                     ),
-                  Expanded(child: _body()),
-                ],
-              ),
-            ),
-          ],
+                    Expanded(child: panel),
+                  ],
+                )
+              : panel,
         ),
       ),
     );
@@ -94,256 +137,147 @@ class _DashboardPageState extends State<DashboardPage> {
 }
 
 class _Section {
-  const _Section(this.label, this.icon);
+  const _Section(this.label, this.icon, this.about);
   final String label;
   final IconData icon;
+
+  /// one line under the page title so it's clear what the page is for
+  final String about;
 }
 
-// ------------------------------------------------------------------ header
+// ----------------------------------------------------------------- sidebar
 
-class _Gantry extends StatelessWidget {
-  const _Gantry({
+class _Sidebar extends StatelessWidget {
+  const _Sidebar({
     required this.user,
-    required this.service,
-    required this.wide,
-  });
-
-  final AppUser user;
-  final DashboardService service;
-  final bool wide;
-
-  @override
-  Widget build(BuildContext context) {
-    final brand = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 40,
-          height: 40,
-          decoration: BoxDecoration(
-            color: DashColors.yellow,
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: const Icon(Icons.directions_bus_filled, color: DashColors.green),
-        ),
-        const SizedBox(width: 12),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'BusSejiwa',
-              style: dashDisplay(
-                size: 22,
-                weight: FontWeight.w800,
-                color: Colors.white,
-              ),
-            ),
-            Text(
-              user.isAdmin ? 'Admin console' : 'Operator console',
-              style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.8),
-                fontSize: 12.5,
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-
-    final account = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Flexible(
-          child: Text(
-            user.name,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ),
-        IconButton(
-          tooltip: 'Log out',
-          color: Colors.white,
-          icon: const Icon(Icons.logout),
-          onPressed: () => AuthService().logout(),
-        ),
-      ],
-    );
-
-    final kpis = _Kpis(service: service);
-
-    return Material(
-      color: DashColors.green,
-      child: SafeArea(
-        bottom: false,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-          child: wide
-              ? Row(
-                  children: [
-                    brand,
-                    const SizedBox(width: 28),
-                    Expanded(child: kpis),
-                    const SizedBox(width: 16),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 220),
-                      child: account,
-                    ),
-                  ],
-                )
-              : Column(
-                  children: [
-                    Row(
-                      children: [
-                        brand,
-                        const Spacer(),
-                        Flexible(child: account),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    kpis,
-                  ],
-                ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Live trips, violations today, harsh braking flags, average fleet score.
-/// The streams are created once, so switching sections does not reset them.
-class _Kpis extends StatefulWidget {
-  const _Kpis({required this.service});
-  final DashboardService service;
-
-  @override
-  State<_Kpis> createState() => _KpisState();
-}
-
-class _KpisState extends State<_Kpis> {
-  late final Stream<List<Trip>> _trips = FirestoreService().streamActiveTrips();
-  late final Stream<int> _violationsToday = widget.service.violationsTodayCount();
-  late final Stream<List<Rating>> _ratings = RatingService().streamAllRatings();
-  late final Stream<List<Violation>> _impossible =
-      RatingService().streamImpossibleSpeeds();
-  late final Future<double?> _avgScore = widget.service.averageFleetScore();
-
-  @override
-  Widget build(BuildContext context) {
-    const gap = SizedBox(width: 12);
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          StreamBuilder<List<Trip>>(
-            stream: _trips,
-            builder: (_, s) {
-              // same rule as the live map: a trip left "active" for 6 hours
-              // or more is treated as abandoned
-              final live = s.data
-                  ?.where((t) =>
-                      DateTime.now().difference(t.startTime) <
-                      const Duration(hours: 6))
-                  .length;
-              return GantryPanel(
-                label: 'Live trips',
-                value: live == null ? '…' : '$live',
-                icon: Icons.directions_bus,
-              );
-            },
-          ),
-          gap,
-          StreamBuilder<int>(
-            stream: _violationsToday,
-            builder: (_, s) => GantryPanel(
-              label: 'Violations today',
-              value: s.hasData ? '${s.data}' : '…',
-              icon: Icons.warning_amber_rounded,
-            ),
-          ),
-          gap,
-          // buses with score under 60, full list in the Bus Safety tab
-          StreamBuilder<List<Rating>>(
-            stream: _ratings,
-            builder: (_, s) {
-              final speeding = s.data
-                  ?.where((r) => r.tripsCounted > 0 && r.score < 60)
-                  .length;
-              return GantryPanel(
-                label: 'Speeding buses',
-                value: speeding == null ? '…' : '$speeding',
-                icon: Icons.speed_rounded,
-                alert: (speeding ?? 0) > 0,
-              );
-            },
-          ),
-          gap,
-          // speeds over 150 km/h, checked in the Bus Safety tab
-          StreamBuilder<List<Violation>>(
-            stream: _impossible,
-            builder: (_, s) => GantryPanel(
-              label: 'Speeds to check',
-              value: s.hasData ? '${s.data!.length}' : '…',
-              icon: Icons.report_gmailerrorred_rounded,
-              alert: (s.data?.length ?? 0) > 0,
-            ),
-          ),
-          gap,
-          FutureBuilder<double?>(
-            future: _avgScore,
-            builder: (_, s) => GantryPanel(
-              label: 'Average fleet score',
-              value: s.connectionState != ConnectionState.done
-                  ? '…'
-                  : (s.data == null ? 'N/A' : s.data!.toStringAsFixed(1)),
-              icon: Icons.shield_outlined,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// -------------------------------------------------------------------- rail
-
-class _Rail extends StatelessWidget {
-  const _Rail({
     required this.sections,
     required this.index,
     required this.onSelect,
   });
 
+  final AppUser user;
   final List<_Section> sections;
   final int index;
   final ValueChanged<int> onSelect;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: 104,
-      color: DashColors.greenDark,
-      child: Column(
-        children: [
-          const SizedBox(height: 8),
-          for (var i = 0; i < sections.length; i++)
-            _RailItem(
-              section: sections[i],
-              selected: i == index,
-              onTap: () => onSelect(i),
+    return SizedBox(
+      width: 236,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // logo
+            Row(
+              children: [
+                // same logo as the passenger app
+                Container(
+                  width: 38,
+                  height: 38,
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: DashColors.line),
+                  ),
+                  child: Image.asset(
+                    'assets/images/logo.png',
+                    fit: BoxFit.contain,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('BusSejiwa', style: dashDisplay(size: 16)),
+                    Text(
+                      user.isAdmin ? 'Admin console' : 'Operator console',
+                      style: const TextStyle(
+                          fontSize: 11.5, color: DashColors.muted),
+                    ),
+                  ],
+                ),
+              ],
             ),
-        ],
+            const SizedBox(height: 28),
+            const _MenuHeading('Main menu'),
+            const SizedBox(height: 6),
+            for (var i = 0; i < sections.length; i++)
+              _MenuItem(
+                section: sections[i],
+                selected: i == index,
+                onTap: () => onSelect(i),
+              ),
+            const Spacer(),
+            const _MenuHeading('Account'),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                CircleAvatar(
+                  radius: 17,
+                  backgroundColor: DashColors.greenTint,
+                  child: Text(
+                    user.name.isEmpty ? '?' : user.name[0].toUpperCase(),
+                    style: const TextStyle(
+                      color: DashColors.green,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        user.name,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w600, fontSize: 13),
+                      ),
+                      Text(
+                        user.isAdmin ? 'Admin' : 'Operator',
+                        style: const TextStyle(
+                            fontSize: 11.5, color: DashColors.muted),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Log out',
+                  iconSize: 20,
+                  color: DashColors.muted,
+                  icon: const Icon(Icons.logout),
+                  onPressed: () => AuthService().logout(),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
-/// The current section carries a centre-line yellow marker.
-class _RailItem extends StatelessWidget {
-  const _RailItem({
+class _MenuHeading extends StatelessWidget {
+  const _MenuHeading(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: Text(
+          text,
+          style: const TextStyle(fontSize: 11.5, color: DashColors.muted),
+        ),
+      );
+}
+
+/// Selected item = white pill with a soft shadow.
+class _MenuItem extends StatelessWidget {
+  const _MenuItem({
     required this.section,
     required this.selected,
     required this.onTap,
@@ -355,43 +289,746 @@ class _RailItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      child: Container(
-        height: 76,
-        decoration: BoxDecoration(
-          color: selected ? Colors.white.withValues(alpha: 0.09) : null,
-          border: Border(
-            left: BorderSide(
-              color: selected ? DashColors.yellow : Colors.transparent,
-              width: 4,
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          decoration: BoxDecoration(
+            color: selected ? Colors.white : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+                color: selected ? DashColors.line : Colors.transparent),
+            boxShadow: selected
+                ? const [
+                    BoxShadow(
+                      color: Color(0x140B2E26),
+                      blurRadius: 10,
+                      offset: Offset(0, 3),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Row(
+            children: [
+              Icon(
+                section.icon,
+                size: 18,
+                color: selected ? DashColors.green : DashColors.ink,
+              ),
+              const SizedBox(width: 10),
+              Text(
+                section.label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: DashColors.ink,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ------------------------------------------------------------- top bar
+
+class _TopBar extends StatelessWidget {
+  const _TopBar({
+    required this.user,
+    required this.section,
+    required this.onOpenAlerts,
+  });
+
+  final AppUser user;
+  final _Section section;
+  final VoidCallback onOpenAlerts;
+
+  @override
+  Widget build(BuildContext context) {
+    const crumb = TextStyle(fontSize: 12.5, color: DashColors.muted);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: DashColors.line)),
+      ),
+      child: Row(
+        children: [
+          const Text('BusSejiwa', style: crumb),
+          const Icon(Icons.chevron_right, size: 16, color: DashColors.muted),
+          Text(user.isAdmin ? 'Admin console' : 'Operator console',
+              style: crumb),
+          const Icon(Icons.chevron_right, size: 16, color: DashColors.muted),
+          Text(
+            section.label,
+            style: const TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: DashColors.ink,
+            ),
+          ),
+          const Spacer(),
+          _RoundIcon(
+            icon: Icons.notifications_none_rounded,
+            tooltip: 'Speeding alerts',
+            onTap: onOpenAlerts,
+          ),
+          const SizedBox(width: 8),
+          _RoundIcon(
+            icon: Icons.logout_rounded,
+            tooltip: 'Log out',
+            onTap: () => AuthService().logout(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RoundIcon extends StatelessWidget {
+  const _RoundIcon({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(color: DashColors.line),
+          ),
+          child: Icon(icon, size: 18, color: DashColors.ink),
+        ),
+      ),
+    );
+  }
+}
+
+class _PageTitle extends StatelessWidget {
+  const _PageTitle({required this.section});
+  final _Section section;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 18, 24, 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(section.label, style: dashDisplay(size: 22)),
+          const SizedBox(height: 2),
+          Text(
+            section.about,
+            style: const TextStyle(color: DashColors.muted, fontSize: 13),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------- overview
+
+/// Overview = greeting, 3 summary cards, score pills, then the live map.
+/// Streams are made once so switching pages doesn't reset them.
+class _OverviewPage extends StatefulWidget {
+  const _OverviewPage({required this.user, required this.onOpen});
+  final AppUser user;
+  final ValueChanged<int> onOpen;
+
+  @override
+  State<_OverviewPage> createState() => _OverviewPageState();
+}
+
+class _OverviewPageState extends State<_OverviewPage> {
+  final _service = DashboardService();
+  late final Stream<List<Trip>> _trips = FirestoreService().streamActiveTrips();
+  late final Stream<List<Bus>> _buses = _service.streamAllBuses();
+  late final Stream<List<Rating>> _ratings = RatingService().streamAllRatings();
+  late final Stream<int> _alertsToday = _service.violationsTodayCount();
+  late final Stream<List<Violation>> _impossible =
+      RatingService().streamImpossibleSpeeds();
+  Timer? _tick;
+
+  @override
+  void initState() {
+    super.initState();
+    // live count uses a 2 min window, so re-check now and then
+    _tick = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  bool _canSee(Bus b) =>
+      widget.user.isAdmin || b.operatorId == widget.user.operatorId;
+
+  String _today() {
+    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    final d = DateTime.now();
+    return '${days[d.weekday - 1]}, ${d.day} ${months[d.month - 1]} ${d.year}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final role = widget.user.isAdmin ? 'Admin' : 'Operator';
+
+    return StreamBuilder<List<Bus>>(
+      stream: _buses,
+      builder: (_, busSnap) => StreamBuilder<List<Trip>>(
+        stream: _trips,
+        builder: (_, tripSnap) => StreamBuilder<List<Rating>>(
+          stream: _ratings,
+          builder: (_, rSnap) => StreamBuilder<int>(
+            stream: _alertsToday,
+            builder: (_, aSnap) => StreamBuilder<List<Violation>>(
+              stream: _impossible,
+              builder: (_, iSnap) {
+                final allBuses = (busSnap.data ?? const <Bus>[])
+                    .where(_canSee)
+                    .toList();
+                final ids = {for (final b in allBuses) b.id};
+                final live = LiveTrips.byBus(tripSnap.data ?? const [])
+                  ..removeWhere((id, _) => !ids.contains(id));
+                final rated = (rSnap.data ?? const <Rating>[])
+                    .where((r) => ids.contains(r.busId) && r.tripsCounted > 0)
+                    .toList()
+                  ..sort((a, b) => a.score.compareTo(b.score));
+                // "in use" = a passenger already rode it (rated) or is on it now
+                final ratedIds = {for (final r in rated) r.busId};
+                final buses = allBuses
+                    .where((b) =>
+                        ratedIds.contains(b.id) || live.containsKey(b.id))
+                    .toList();
+
+                final safe = rated.where((r) => r.score >= 80).length;
+                final some =
+                    rated.where((r) => r.score >= 60 && r.score < 80).length;
+                final risky = rated.where((r) => r.score < 60).length;
+                final avg = rated.isEmpty
+                    ? null
+                    : rated.fold<double>(0, (a, r) => a + r.score) /
+                        rated.length;
+
+                return LayoutBuilder(
+                  builder: (context, c) {
+                    final wide = c.maxWidth >= 900;
+                    final cards = [
+                      _LiveCard(
+                        buses: buses,
+                        live: live,
+                        onOpen: null,
+                      ),
+                      _ScoreCard(
+                        avg: avg,
+                        rated: rated,
+                        onOpen: () => widget.onOpen(2),
+                      ),
+                      _TodayCard(
+                        alerts: aSnap.data,
+                        risky: risky,
+                        gpsToCheck: iSnap.data?.length,
+                        onOpen: () => widget.onOpen(1),
+                      ),
+                    ];
+
+                    return SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // greeting
+                          Row(
+                            children: [
+                              CircleAvatar(
+                                radius: 18,
+                                backgroundColor: DashColors.greenTint,
+                                child: Text(
+                                  role[0],
+                                  style: const TextStyle(
+                                    color: DashColors.green,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('Hi $role',
+                                        style: dashDisplay(size: 22)),
+                                    const Text(
+                                      'Here\'s how the fleet is doing. Tap a card to see more.',
+                                      style: TextStyle(
+                                          color: DashColors.muted,
+                                          fontSize: 13),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              _Chip(
+                                icon: Icons.calendar_today_outlined,
+                                text: _today(),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 18),
+                          // 3 summary cards
+                          if (wide)
+                            SizedBox(
+                              height: 150,
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  for (var i = 0; i < cards.length; i++) ...[
+                                    if (i > 0) const SizedBox(width: 14),
+                                    Expanded(child: cards[i]),
+                                  ],
+                                ],
+                              ),
+                            )
+                          else
+                            Column(
+                              children: [
+                                for (final card in cards) ...[
+                                  card,
+                                  const SizedBox(height: 12),
+                                ],
+                              ],
+                            ),
+                          const SizedBox(height: 22),
+                          // score pills
+                          Text('Bus safety at a glance',
+                              style: dashDisplay(size: 15)),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 12,
+                            runSpacing: 12,
+                            children: [
+                              _StatusPill(
+                                count: safe,
+                                total: buses.length,
+                                label: 'Safe · 80+',
+                                icon: Icons.check_rounded,
+                                color: DashColors.emerald,
+                                onTap: () => widget.onOpen(2),
+                              ),
+                              _StatusPill(
+                                count: some,
+                                total: buses.length,
+                                label: 'Caution · 60-79',
+                                icon: Icons.trending_up_rounded,
+                                color: DashColors.amber,
+                                onTap: () => widget.onOpen(2),
+                              ),
+                              _StatusPill(
+                                count: risky,
+                                total: buses.length,
+                                label: 'Speeding · under 60',
+                                icon: Icons.close_rounded,
+                                color: DashColors.red,
+                                onTap: () => widget.onOpen(2),
+                              ),
+                              _StatusPill(
+                                count: allBuses.length,
+                                total: null,
+                                label: 'All buses · see Bus list',
+                                icon: Icons.qr_code_2_rounded,
+                                color: DashColors.muted,
+                                onTap: () => widget.onOpen(4),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 22),
+                          // live map + fleet status + alerts
+                          SizedBox(
+                            height: 640,
+                            child: LiveMonitoringPage(user: widget.user),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                );
+              },
             ),
           ),
         ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              section.icon,
-              size: 24,
-              color: selected ? Colors.white : Colors.white70,
+      ),
+    );
+  }
+}
+
+// ----------------------------------------------------------- overview cards
+
+class _CardShell extends StatelessWidget {
+  const _CardShell({
+    required this.icon,
+    required this.iconColor,
+    required this.title,
+    required this.child,
+    this.link,
+    this.onOpen,
+  });
+
+  final IconData icon;
+  final Color iconColor;
+  final String title;
+  final String? link;
+  final VoidCallback? onOpen;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onOpen,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 24,
+                    height: 24,
+                    decoration: BoxDecoration(
+                      color: iconColor.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Icon(icon, size: 15, color: iconColor),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    title,
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w600, fontSize: 13.5),
+                  ),
+                  const Spacer(),
+                  if (link != null)
+                    Text(
+                      link!,
+                      style: const TextStyle(
+                          fontSize: 11.5, color: DashColors.muted),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              child,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BigNumber extends StatelessWidget {
+  const _BigNumber({required this.value, required this.caption});
+  final String value;
+  final String caption;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(value, style: dashDisplay(size: 26, weight: FontWeight.w600)),
+        Text(caption,
+            style: const TextStyle(fontSize: 12, color: DashColors.muted)),
+      ],
+    );
+  }
+}
+
+/// Live buses: big number + one dot per bus (green = passenger on board).
+class _LiveCard extends StatelessWidget {
+  const _LiveCard({required this.buses, required this.live, this.onOpen});
+  final List<Bus> buses;
+  final Map<String, Trip> live;
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    return _CardShell(
+      icon: Icons.directions_bus_rounded,
+      iconColor: DashColors.emerald,
+      title: 'Live buses',
+      link: 'Map below',
+      onOpen: onOpen,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(
+            child: _BigNumber(
+              value: '${live.length}',
+              caption: 'with a passenger on board now',
             ),
-            const SizedBox(height: 6),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              child: Text(
-                section.label,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12,
-                  height: 1.15,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: selected ? Colors.white : Colors.white70,
-                ),
+          ),
+          SizedBox(
+            width: 130,
+            child: Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              alignment: WrapAlignment.end,
+              children: [
+                for (final b in buses.take(24))
+                  Tooltip(
+                    message: b.plateNumber,
+                    child: Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(
+                        color: live.containsKey(b.id)
+                            ? DashColors.emerald
+                            : DashColors.line,
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Fleet score: average + a mini bar for each rated bus.
+class _ScoreCard extends StatelessWidget {
+  const _ScoreCard({required this.avg, required this.rated, this.onOpen});
+  final double? avg;
+  final List<Rating> rated;
+  final VoidCallback? onOpen;
+
+  Color _band(double s) => s >= 80
+      ? DashColors.emerald
+      : (s >= 60 ? DashColors.amber : DashColors.red);
+
+  @override
+  Widget build(BuildContext context) {
+    return _CardShell(
+      icon: Icons.shield_outlined,
+      iconColor: DashColors.green,
+      title: 'Fleet safety score',
+      link: 'Check scores',
+      onOpen: onOpen,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(
+            child: _BigNumber(
+              value: avg == null ? 'N/A' : avg!.toStringAsFixed(0),
+              caption: rated.isEmpty
+                  ? 'no rated buses yet'
+                  : 'average of ${rated.length} rated bus(es)',
+            ),
+          ),
+          SizedBox(
+            height: 40,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                for (final r in rated.take(10))
+                  Tooltip(
+                    message: r.score.toStringAsFixed(0),
+                    child: Container(
+                      width: 7,
+                      height: 6 + 34 * (r.score.clamp(0, 100) / 100),
+                      margin: const EdgeInsets.only(left: 4),
+                      decoration: BoxDecoration(
+                        color: _band(r.score),
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Today: three small numbers with coloured dots.
+class _TodayCard extends StatelessWidget {
+  const _TodayCard({
+    required this.alerts,
+    required this.risky,
+    required this.gpsToCheck,
+    this.onOpen,
+  });
+
+  final int? alerts;
+  final int risky;
+  final int? gpsToCheck;
+  final VoidCallback? onOpen;
+
+  Widget _stat(String value, String label, Color dot) => Expanded(
+        child: Column(
+          children: [
+            Text(value, style: dashDisplay(size: 22, weight: FontWeight.w600)),
+            const SizedBox(height: 4),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: dot.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(99),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircleAvatar(radius: 3, backgroundColor: dot),
+                  const SizedBox(width: 4),
+                  Text(label,
+                      style: const TextStyle(
+                          fontSize: 11, fontWeight: FontWeight.w600)),
+                ],
               ),
             ),
           ],
         ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return _CardShell(
+      icon: Icons.bolt_rounded,
+      iconColor: DashColors.amber,
+      title: 'Today',
+      link: 'See alerts',
+      onOpen: onOpen,
+      child: Row(
+        children: [
+          _stat(alerts == null ? '…' : '$alerts', 'Speeding', DashColors.amber),
+          _stat('$risky', 'Speeding', DashColors.red),
+          _stat(gpsToCheck == null ? '…' : '$gpsToCheck', 'GPS to check',
+              DashColors.muted),
+        ],
+      ),
+    );
+  }
+}
+
+/// Tinted pill like the reference's assignment row: icon, count/total,
+/// label, chevron.
+class _StatusPill extends StatelessWidget {
+  const _StatusPill({
+    required this.count,
+    required this.total,
+    required this.label,
+    required this.icon,
+    required this.color,
+    required this.onTap,
+  });
+
+  final int count;
+  final int? total; // null = just show the count
+  final String label;
+  final IconData icon;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: onTap,
+      child: Container(
+        width: 240,
+        padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.07),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 30,
+              height: 30,
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, size: 16, color: color),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(total == null ? '$count' : '$count/$total',
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w700, fontSize: 14)),
+                  Text(label,
+                      style: const TextStyle(
+                          fontSize: 11.5, color: DashColors.muted)),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right_rounded,
+                size: 18, color: DashColors.muted),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Chip extends StatelessWidget {
+  const _Chip({required this.icon, required this.text});
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        border: Border.all(color: DashColors.line),
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: DashColors.muted),
+          const SizedBox(width: 6),
+          Text(text,
+              style: const TextStyle(
+                  fontSize: 12, fontWeight: FontWeight.w600)),
+        ],
       ),
     );
   }

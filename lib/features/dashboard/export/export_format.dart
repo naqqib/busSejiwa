@@ -9,11 +9,11 @@ String dateTimeStamp(DateTime t) =>
 String dateTimeSeconds(DateTime t) =>
     '${dateTimeStamp(t)}:${_two(t.second)}';
 
-/// Same tiers as the app: Safe 80+, Caution 60-79, High risk below 60.
+/// Same tiers as the app: Safe 80+, Caution 60-79, Speeds a lot below 60.
 String scoreTier(double score) {
   if (score >= 80) return 'Safe';
   if (score >= 60) return 'Caution';
-  return 'High risk';
+  return 'Speeds a lot';
 }
 
 String penaltyLabel(String key) {
@@ -21,8 +21,6 @@ String penaltyLabel(String key) {
     'frequency': 'Speeding frequency',
     'duration': 'Time over the limit',
     'magnitude': 'How far over the limit',
-    'harshEvents': 'Harsh braking / acceleration',
-    'highRiskZone': 'Speeding in high-risk zones',
   };
   final known = labels[key];
   if (known != null) return known;
@@ -46,7 +44,6 @@ class OperatorSummary {
   int critical = 0;
   int danger = 0;
   int warning = 0;
-  int highRisk = 0;
   double excessSum = 0;
   double scoreSum = 0;
   int ratedBuses = 0;
@@ -69,7 +66,6 @@ List<OperatorSummary> summarizeOperators(List<BusReport> reports) {
     s.critical += r.countOf(Severity.critical);
     s.danger += r.countOf(Severity.danger);
     s.warning += r.countOf(Severity.warning);
-    s.highRisk += r.highRiskCount;
     s.excessSum += r.violations.fold<double>(0, (a, v) => a + v.excessKmh);
     if (r.rating != null) {
       s.scoreSum += r.rating!.score;
@@ -110,7 +106,6 @@ String violationLogCsv(List<BusReport> reports) {
       'excess_percent',
       'duration_sec',
       'severity',
-      'high_risk_zone',
       'latitude',
       'longitude',
       'trip_id',
@@ -130,7 +125,6 @@ String violationLogCsv(List<BusReport> reports) {
           double.parse(e.key.excessPercent.toStringAsFixed(1)),
           e.key.durationSec,
           e.key.severity.name,
-          e.key.highRiskZone ? 'yes' : 'no',
           e.key.location.latitude,
           e.key.location.longitude,
           e.key.tripId,
@@ -155,7 +149,6 @@ String busSummaryCsv(List<BusReport> reports, int days) {
       'critical',
       'danger',
       'warning',
-      'high_risk_events',
       'avg_excess_kmh',
       'worst_excess_kmh',
       'top_speed_kmh',
@@ -176,7 +169,6 @@ String busSummaryCsv(List<BusReport> reports, int days) {
           r.countOf(Severity.critical),
           r.countOf(Severity.danger),
           r.countOf(Severity.warning),
-          r.highRiskCount,
           double.parse(r.avgExcess.toStringAsFixed(1)),
           double.parse(r.maxExcess.toStringAsFixed(1)),
           double.parse(r.maxSpeed.toStringAsFixed(1)),
@@ -199,7 +191,6 @@ String operatorSummaryCsv(List<BusReport> reports, int days) {
       'critical',
       'danger',
       'warning',
-      'high_risk_events',
       'avg_excess_kmh',
     ],
     [
@@ -215,7 +206,6 @@ String operatorSummaryCsv(List<BusReport> reports, int days) {
           s.critical,
           s.danger,
           s.warning,
-          s.highRisk,
           double.parse(s.avgExcess.toStringAsFixed(1)),
         ],
     ],

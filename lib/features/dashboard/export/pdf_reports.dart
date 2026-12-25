@@ -130,7 +130,6 @@ class PdfReports {
         reports.fold<int>(0, (a, r) => a + r.countOf(Severity.danger));
     final warning =
         reports.fold<int>(0, (a, r) => a + r.countOf(Severity.warning));
-    final highRisk = reports.fold<int>(0, (a, r) => a + r.highRiskCount);
     final excessSum = reports.fold<double>(
         0, (a, r) => a + r.violations.fold<double>(0, (x, v) => x + v.excessKmh));
 
@@ -180,13 +179,12 @@ class PdfReports {
               ['Buses covered', '${reports.length}'],
               ['Speeding events', '$events'],
               ['Critical / danger / warning', '$critical / $danger / $warning'],
-              ['Events in high-risk zones', '$highRisk'],
               [
                 'Average excess over the limit',
                 events == 0 ? '-' : '+${(excessSum / events).round()} km/h',
               ],
               [
-                'Buses by tier (safe / caution / high risk / unrated)',
+                'Buses by tier (safe / caution / speeds a lot / unrated)',
                 '$safe / $caution / $high / $unrated',
               ],
             ],
@@ -201,7 +199,6 @@ class PdfReports {
               'Critical',
               'Danger',
               'Warning',
-              'High-risk',
               'Avg excess',
             ],
             [
@@ -214,7 +211,6 @@ class PdfReports {
                   '${s.critical}',
                   '${s.danger}',
                   '${s.warning}',
-                  '${s.highRisk}',
                   s.events == 0 ? '-' : '+${s.avgExcess.round()} km/h',
                 ],
             ],
@@ -229,7 +225,6 @@ class PdfReports {
               'Critical',
               'Danger',
               'Warning',
-              'High-risk',
               'Avg excess',
             ],
             [
@@ -242,7 +237,6 @@ class PdfReports {
                   '${r.countOf(Severity.critical)}',
                   '${r.countOf(Severity.danger)}',
                   '${r.countOf(Severity.warning)}',
-                  '${r.highRiskCount}',
                   r.total == 0 ? '-' : '+${r.avgExcess.round()} km/h',
                 ],
             ],
@@ -337,7 +331,6 @@ class PdfReports {
             ['Measure', 'Value'],
             [
               ['Speeding events', '${r.total}'],
-              ['Events in high-risk zones', '${r.highRiskCount}'],
               [
                 'Average excess over the limit',
                 r.total == 0 ? '-' : '+${r.avgExcess.round()} km/h',

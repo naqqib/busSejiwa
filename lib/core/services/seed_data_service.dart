@@ -4,8 +4,9 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../features/speed_alert/demo_bus_presets.dart';
+import '../models/models.dart';
 
-/// Dev-only helper that populates 3 Malaysian demo buses, operators, ratings, and violations.
+/// Dev-only helper that adds the 3 demo buses, their operators and baseline ratings.
 class SeedDataService {
   static bool _startupResetScheduled = false;
 
@@ -26,7 +27,9 @@ class SeedDataService {
     final batch = _db.batch();
     final now = DateTime.now();
 
+    // only buses still in the demo fleet get a starting score
     for (final preset in FeaturedDemoBuses.all) {
+      if (!DemoFleet.buses.containsKey(preset.busId)) continue;
       final baseline = preset.toBaselineRating(now);
       batch.set(_db.collection('ratings').doc(preset.busId), baseline.toMap());
     }
@@ -55,157 +58,128 @@ class SeedDataService {
     });
   }
 
-  /// Seeds proposal-aligned demo data atomically using a WriteBatch (safe to re-run anytime).
+  /// Seeds the 3 demo buses (2 Rapid Penang + 1 express) and their
+  /// operators. Safe to re-run. Buses have no live speed or position on
+  /// purpose: a bus only shows as live when a passenger on it has Live Speed on.
   Future<void> seedDemoData() async {
     final batch = _db.batch();
     final now = DateTime.now();
 
-    // 1. Demo Operators (matches sync_malaysia_buses.mjs operators schema)
-    final operators = {
-      'op_transnasional': {
-        'name': 'Konsortium Transnasional',
-        'region': 'Peninsular Malaysia',
-        'serviceType': 'express',
+    DemoFleet.operators.forEach((id, data) {
+      batch.set(_db.collection('operators').doc(id), {
+        ...data,
         'source': 'seeded_demo',
         'updatedAt': Timestamp.fromDate(now),
-      },
-      'op_usm_charter': {
-        'name': 'USM Charter / Utara Liner',
-        'region': 'Northern & East Coast',
-        'serviceType': 'charter',
-        'source': 'seeded_demo',
-        'updatedAt': Timestamp.fromDate(now),
-      },
-      'op_causeway_link': {
-        'name': 'Causeway Link Express',
-        'region': 'Johor & Klang Valley',
-        'serviceType': 'express',
-        'source': 'seeded_demo',
-        'updatedAt': Timestamp.fromDate(now),
-      },
-    };
-
-    operators.forEach((id, data) {
-      batch.set(_db.collection('operators').doc(id), data, SetOptions(merge: true));
+      });
     });
 
-    // 2. Three Malaysian demo buses (keeps demo_bus_01 for your QR code!)
-    final buses = {
-      'demo_bus_01': {
-        'plateNumber': 'WXY 1234',
-        'plateKey': 'WXY1234',
-        'operatorId': 'op_transnasional',
-        'operatorName': 'Konsortium Bas Ekspres',
-        'route': 'Penang Sentral → TBS Kuala Lumpur (PLUS Highway)',
-        'model': 'Scania K410IB',
-        'busType': 'express',
-        'serviceType': 'express',
-        'safetyScore': 89.0,
-        'ratingTrend': 'improving',
-        'violationSummary': '1 minor speeding event logged in the last 30 days',
+    // no merge, so old live fields (lastSeenAt, lastSpeedKmh...) get cleared
+    DemoFleet.buses.forEach((id, data) {
+      batch.set(_db.collection('buses').doc(id), {
+        ...data,
+        'plateKey': (data['plateNumber'] as String)
+            .toUpperCase()
+            .replaceAll(RegExp(r'[^A-Z0-9]'), ''),
         'permitStatus': 'Active',
         'inspectionStatus': 'Passed',
         'isComplianceSimulated': true,
         'dataSource': 'seeded_demo',
-        'lastSpeedKmh': 84.0,
-        'alertSeverity': 'normal',
-        'lastSeenAt': Timestamp.fromDate(now.subtract(const Duration(minutes: 4))),
-      },
-      'demo_bus_02': {
-        'plateNumber': 'PNQ 5678',
-        'plateKey': 'PNQ5678',
-        'operatorId': 'op_usm_charter',
-        'operatorName': 'Utara Liner Express',
-        'route': 'Jertih → Tanjung Malim (East-West Highway)',
-        'model': 'Volvo B11R',
-        'busType': 'charter',
-        'serviceType': 'charter',
-        'safetyScore': 94.0,
-        'ratingTrend': 'improving',
-        'violationSummary':
-            '1 speeding event logged in the last 30 days',
-        'permitStatus': 'Active',
-        'inspectionStatus': 'Passed',
-        'isComplianceSimulated': true,
-        'dataSource': 'seeded_demo',
-        'lastSpeedKmh': 82.0,
-        'alertSeverity': 'normal',
-        'lastSeenAt': Timestamp.fromDate(now.subtract(const Duration(minutes: 9))),
-      },
-      'demo_bus_03': {
-        'plateNumber': 'JDT 9012',
-        'plateKey': 'JDT9012',
-        'operatorId': 'op_causeway_link',
-        'operatorName': 'Selatan Trans',
-        'route': 'TBS Kuala Lumpur → Larkin Sentral (PLUS Highway)',
-        'model': 'Hino RM2P',
-        'busType': 'express',
-        'serviceType': 'express',
-        'safetyScore': 46.0,
-        'ratingTrend': 'declining',
-        'violationSummary': '9 speeding events logged in the last 30 days',
-        'permitStatus': 'Active',
-        'inspectionStatus': 'Passed',
-        'isComplianceSimulated': true,
-        'dataSource': 'seeded_demo',
-        'lastSpeedKmh': 112.0,
-        'alertSeverity': 'critical',
-        'lastSeenAt': Timestamp.fromDate(now.subtract(const Duration(minutes: 2))),
-      },
-    };
-
-    buses.forEach((id, data) {
-      batch.set(_db.collection('buses').doc(id), data, SetOptions(merge: true));
+        'createdAt': Timestamp.fromDate(now),
+      });
     });
 
-    // 3. Three Live Safety Ratings (Emerald >=80, Amber 60-79, Red <60)
+    // starting scores, like passengers already rode these buses
     for (final preset in FeaturedDemoBuses.all) {
+      if (!DemoFleet.buses.containsKey(preset.busId)) continue;
       batch.set(
         _db.collection('ratings').doc(preset.busId),
         preset.toBaselineRating(now).toMap(),
       );
     }
-
-    // 4. Realistic Malaysian highway speeding violations
-    final violations = {
-      'demo_v_01': {
-        'busId': 'demo_bus_01',
-        'speedKmh': 102.0,
-        'limitKmh': 90.0,
-        'roadName': 'PLUS North–South Expy (KM 142)',
-        'severity': 'minor',
-        'timestamp': Timestamp.fromDate(now.subtract(const Duration(days: 3))),
-      },
-      'demo_v_02': {
-        'busId': 'demo_bus_02',
-        'speedKmh': 114.0,
-        'limitKmh': 80.0,
-        'roadName': 'East-West Highway (Gerik–Jeli Curve Zone)',
-        'severity': 'moderate',
-        'timestamp': Timestamp.fromDate(now.subtract(const Duration(days: 1))),
-      },
-      'demo_v_03': {
-        'busId': 'demo_bus_03',
-        'speedKmh': 126.0,
-        'limitKmh': 90.0,
-        'roadName': 'PLUS Highway near Seremban',
-        'severity': 'severe',
-        'timestamp': Timestamp.fromDate(now.subtract(const Duration(hours: 6))),
-      },
-      'demo_v_04': {
-        'busId': 'demo_bus_03',
-        'speedKmh': 118.0,
-        'limitKmh': 90.0,
-        'roadName': 'PLUS Highway near Ayer Keroh',
-        'severity': 'moderate',
-        'timestamp': Timestamp.fromDate(now.subtract(const Duration(days: 2))),
-      },
-    };
-
-    violations.forEach((id, data) {
-      batch.set(_db.collection('violations').doc(id), data, SetOptions(merge: true));
+    DemoFleet.startScores.forEach((id, score) {
+      batch.set(
+        _db.collection('ratings').doc(id),
+        Rating(
+          busId: id,
+          score: score.$1,
+          penalties: score.$2,
+          tripsCounted: score.$3,
+          violationsLast30Days: score.$4,
+          trend: [RatingPoint(date: now, score: score.$1)],
+          updatedAt: now,
+        ).toMap(),
+      );
     });
 
     await batch.commit();
   }
+}
+
+/// The 3 demo buses. Plates are made up.
+class DemoFleet {
+  DemoFleet._();
+
+  static const Map<String, Map<String, String>> operators = {
+    'op_transnasional': {
+      'name': 'Konsortium Bas Ekspres',
+      'region': 'Peninsular Malaysia',
+      'serviceType': 'express',
+    },
+    'op_rapid_penang': {
+      'name': 'Rapid Penang',
+      'region': 'Penang',
+      'serviceType': 'stage',
+    },
+  };
+
+  /// starting score for the 2 Rapid Penang buses
+  /// (score, penalties, trips counted, violations last 30 days).
+  /// WXY 1234 gets its score from demo_bus_presets.dart.
+  static const Map<String, (double, Map<String, double>, int, int)>
+      startScores = {
+    'demo_bus_04': (
+      76.0,
+      {'frequency': 12.0, 'duration': 6.0, 'magnitude': 6.0},
+      9,
+      4,
+    ),
+    'demo_bus_05': (
+      94.0,
+      {'frequency': 3.0, 'duration': 1.5, 'magnitude': 1.5},
+      15,
+      1,
+    ),
+  };
+
+  static const Map<String, Map<String, String>> buses = {
+    // express (featured demo bus, keep the id for the QR code)
+    'demo_bus_01': {
+      'plateNumber': 'WXY 1234',
+      'operatorId': 'op_transnasional',
+      'operatorName': 'Konsortium Bas Ekspres',
+      'route': 'Penang Sentral → TBS Kuala Lumpur (PLUS Highway)',
+      'model': 'Scania K410IB',
+      'busType': 'express',
+      'serviceType': 'express',
+    },
+    // rapid penang city buses
+    'demo_bus_04': {
+      'plateNumber': 'PKV 2101',
+      'operatorId': 'op_rapid_penang',
+      'operatorName': 'Rapid Penang',
+      'route': 'Komtar → USM (Gelugor)',
+      'model': 'Scania K250UB',
+      'busType': 'stage',
+      'serviceType': 'stage',
+    },
+    'demo_bus_05': {
+      'plateNumber': 'PKV 2102',
+      'operatorId': 'op_rapid_penang',
+      'operatorName': 'Rapid Penang',
+      'route': 'Weld Quay → Teluk Bahang',
+      'model': 'Scania K250UB',
+      'busType': 'stage',
+      'serviceType': 'stage',
+    },
+  };
 }

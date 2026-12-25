@@ -217,6 +217,8 @@ class _LoginScreenState extends State<LoginScreen>
                             TextFormField(
                               controller: _emailController,
                               keyboardType: TextInputType.emailAddress,
+                              // enter = go to password
+                              textInputAction: TextInputAction.next,
                               decoration: _fieldDecoration(
                                 hint: 'Email address',
                                 icon: Icons.mail_outline_rounded,
@@ -237,6 +239,12 @@ class _LoginScreenState extends State<LoginScreen>
                             TextFormField(
                               controller: _passwordController,
                               obscureText: _obscurePassword,
+                              // enter = sign in
+                              textInputAction: TextInputAction.done,
+                              onFieldSubmitted: (_) {
+                                if (!_loading) _submit();
+                              },
+                      
                               decoration: _fieldDecoration(
                                 hint: 'Password',
                                 icon: Icons.lock_outline_rounded,

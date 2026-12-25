@@ -4,8 +4,10 @@ import '../../core/models/models.dart';
 import '../../core/services/firestore_service.dart';
 import '../lookup/bus_profile_screen.dart';
 import '../lookup/plate_lookup_screen.dart';
+import '../rating/rating_service.dart';
 
-/// Live horizontal "Quick Check" carousel showing real buses & safety ratings.
+/// Horizontal "Quick Check" carousel. Only buses passengers already rode
+/// (with a real score) show here; any other bus is found by search or QR.
 class QuickCheckSection extends StatelessWidget {
   const QuickCheckSection({super.key});
 
@@ -36,7 +38,7 @@ class QuickCheckSection extends StatelessWidget {
                   ),
                   SizedBox(height: 2),
                   Text(
-                    'Tap any bus for live safety details',
+                    'Buses rated by passengers',
                     style: TextStyle(
                       fontSize: 12,
                       color: Color(0xFF5F7A72),
@@ -80,7 +82,7 @@ class QuickCheckSection extends StatelessWidget {
         SizedBox(
           height: 176,
           child: StreamBuilder<List<Bus>>(
-            stream: firestore.streamBuses(limit: 10),
+            stream: RatingService().streamRatedBuses(),
             builder: (context, snapshot) {
               if (snapshot.connectionState == ConnectionState.waiting) {
                 return ListView.separated(
@@ -116,7 +118,7 @@ class QuickCheckSection extends StatelessWidget {
                         SizedBox(width: 14),
                         Expanded(
                           child: Text(
-                            'No buses listed yet. Use Plate Lookup or QR Scan to check any bus.',
+                            'No rated buses yet. Scan the QR in the bus or search its plate to check it.',
                             style: TextStyle(
                               fontSize: 13,
                               color: Color(0xFF5F7A72),
@@ -432,7 +434,7 @@ class _RiskStyle {
       accent: Color(0xFFEF4444),
       bg: Color(0xFFFEE2E2),
       text: Color(0xFF991B1B),
-      label: 'High Risk',
+      label: 'Speeds a lot',
     );
   }
 }

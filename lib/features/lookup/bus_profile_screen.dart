@@ -846,12 +846,12 @@ class _LiveTelemetryBanner extends StatelessWidget {
   });
 
   String _formatAgo(DateTime? dt) {
-    if (dt == null) return 'Synced via data.gov.my';
+    if (dt == null) return 'From passenger phone GPS';
     final diff = DateTime.now().difference(dt);
-    if (diff.inMinutes < 1) return 'Just now • data.gov.my';
-    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago • data.gov.my';
-    if (diff.inHours < 24) return '${diff.inHours}h ago • data.gov.my';
-    return '${diff.inDays}d ago • data.gov.my';
+    if (diff.inMinutes < 1) return 'Just now • passenger GPS';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago • passenger GPS';
+    if (diff.inHours < 24) return '${diff.inHours}h ago • passenger GPS';
+    return '${diff.inDays}d ago • passenger GPS';
   }
 
   @override

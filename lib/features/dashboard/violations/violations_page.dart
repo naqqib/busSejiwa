@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/models/models.dart';
 import '../../../core/services/firestore_service.dart';
 import '../dashboard_service.dart';
+import '../theme/dashboard_theme.dart';
 import '../widgets/severity_style.dart';
 import '../widgets/speed_limit_sign.dart';
 
@@ -53,7 +54,6 @@ class _ViolationsPageState extends State<ViolationsPage> {
   final Set<Severity> _severities = {...Severity.values};
   String _search = '';
   String? _operatorId;
-  bool _highRiskOnly = false;
 
   // sorting and paging
   int _sortColumn = 0;
@@ -162,7 +162,6 @@ class _ViolationsPageState extends State<ViolationsPage> {
         return false;
       }
       if (!_severities.contains(v.severity)) return false;
-      if (_highRiskOnly && !v.highRiskZone) return false;
       if (q.isNotEmpty) {
         final hit = _plate(v).toLowerCase().contains(q) ||
             v.busId.toLowerCase().contains(q) ||
@@ -208,12 +207,16 @@ class _ViolationsPageState extends State<ViolationsPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        _buildFilterBar(),
-        const Divider(height: 1),
-        Expanded(child: _buildBody()),
-      ],
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildFilterBar(),
+          const SizedBox(height: 14),
+          Expanded(child: _buildBody()),
+        ],
+      ),
     );
   }
 
@@ -223,76 +226,75 @@ class _ViolationsPageState extends State<ViolationsPage> {
       if (b.operatorId.isNotEmpty) operators[b.operatorId] = b.operatorName;
     }
 
-    return Padding(
-      padding: const EdgeInsets.all(12),
-      child: Wrap(
-        spacing: 12,
-        runSpacing: 8,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          DropdownButton<_Range>(
-            value: _range,
-            items: [
-              for (final r in _Range.values)
-                DropdownMenuItem(value: r, child: Text(_rangeLabels[r]!)),
-            ],
-            onChanged: (r) {
-              if (r != null) _changeRange(r);
-            },
-          ),
-          if (_range == _Range.custom && _custom != null)
-            Text('${_day(_custom!.start)} to ${_day(_custom!.end)}'),
-          for (final s in Severity.values)
-            FilterChip(
-              label: Text(s.name),
-              selected: _severities.contains(s),
-              selectedColor: severityColor(s).withValues(alpha: 0.35),
-              onSelected: (on) => _resetPage(() {
-                on ? _severities.add(s) : _severities.remove(s);
-              }),
+    return Wrap(
+      spacing: 10,
+      runSpacing: 10,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        SizedBox(
+          width: 260,
+          child: TextField(
+            decoration: const InputDecoration(
+              isDense: true,
+              prefixIcon: Icon(Icons.search),
+              hintText: 'Search plate or road',
             ),
+            onChanged: (t) => _resetPage(() => _search = t),
+          ),
+        ),
+        DropdownButton<_Range>(
+          value: _range,
+          underline: const SizedBox(),
+          items: [
+            for (final r in _Range.values)
+              DropdownMenuItem(value: r, child: Text(_rangeLabels[r]!)),
+          ],
+          onChanged: (r) {
+            if (r != null) _changeRange(r);
+          },
+        ),
+        if (_range == _Range.custom && _custom != null)
+          Text('${_day(_custom!.start)} to ${_day(_custom!.end)}'),
+        for (final sev in Severity.values)
           FilterChip(
-            label: const Text('High-risk zone only'),
-            selected: _highRiskOnly,
-            onSelected: (on) => _resetPage(() => _highRiskOnly = on),
+            avatar: CircleAvatar(radius: 4, backgroundColor: severityColor(sev)),
+            label: Text(severityLabel(sev)),
+            selected: _severities.contains(sev),
+            showCheckmark: false,
+            selectedColor: severityColor(sev).withValues(alpha: 0.15),
+            onSelected: (on) => _resetPage(() {
+              on ? _severities.add(sev) : _severities.remove(sev);
+            }),
           ),
-          SizedBox(
-            width: 220,
-            child: TextField(
-              decoration: const InputDecoration(
-                isDense: true,
-                prefixIcon: Icon(Icons.search),
-                hintText: 'Plate, bus ID or road',
+        if (widget.user.isAdmin)
+          DropdownButton<String?>(
+            value: operators.containsKey(_operatorId) ? _operatorId : null,
+            hint: const Text('All operators'),
+            underline: const SizedBox(),
+            items: [
+              const DropdownMenuItem<String?>(
+                value: null,
+                child: Text('All operators'),
               ),
-              onChanged: (t) => _resetPage(() => _search = t),
-            ),
-          ),
-          if (widget.user.isAdmin)
-            DropdownButton<String?>(
-              value: operators.containsKey(_operatorId) ? _operatorId : null,
-              hint: const Text('All operators'),
-              items: [
-                const DropdownMenuItem<String?>(
-                  value: null,
-                  child: Text('All operators'),
+              for (final e in operators.entries)
+                DropdownMenuItem<String?>(
+                  value: e.key,
+                  child: Text(e.value.isEmpty ? e.key : e.value),
                 ),
-                for (final e in operators.entries)
-                  DropdownMenuItem<String?>(
-                    value: e.key,
-                    child: Text(e.value.isEmpty ? e.key : e.value),
-                  ),
-              ],
-              onChanged: (v) => _resetPage(() => _operatorId = v),
-            ),
-          IconButton(
-            tooltip: 'Reload from database',
-            icon: const Icon(Icons.refresh),
-            onPressed: _loading ? null : _load,
+            ],
+            onChanged: (v) => _resetPage(() => _operatorId = v),
           ),
-        ],
-      ),
+        IconButton(
+          tooltip: 'Refresh',
+          icon: const Icon(Icons.refresh),
+          onPressed: _loading ? null : _load,
+        ),
+      ],
     );
   }
+
+  // which sort key each column uses (keys match the sort switch above)
+  static const _keys = [0, 1, 3, 4, 6, 7, 8];
 
   Widget _buildBody() {
     if (_loading) return const Center(child: CircularProgressIndicator());
@@ -301,8 +303,36 @@ class _ViolationsPageState extends State<ViolationsPage> {
     }
 
     final rows = _filtered;
+    final buses = rows.map((v) => v.busId).toSet().length;
+
+    final summary = Wrap(
+      spacing: 12,
+      runSpacing: 10,
+      children: [
+        _Stat(value: '${rows.length}', label: 'Speeding events', color: DashColors.green),
+        for (final sev in Severity.values.reversed)
+          _Stat(
+            value: '${rows.where((v) => v.severity == sev).length}',
+            label: severityLabel(sev),
+            color: severityColor(sev),
+          ),
+        _Stat(value: '$buses', label: 'Buses', color: DashColors.muted),
+      ],
+    );
+
     if (rows.isEmpty) {
-      return const Center(child: Text('No violations match these filters.'));
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          summary,
+          const Expanded(
+            child: Center(
+              child: Text('No speeding events for these filters.',
+                  style: TextStyle(color: DashColors.muted)),
+            ),
+          ),
+        ],
+      );
     }
 
     final pages = (rows.length / _pageSize).ceil();
@@ -311,91 +341,123 @@ class _ViolationsPageState extends State<ViolationsPage> {
     final end = (start + _pageSize).clamp(0, rows.length);
     final visible = rows.sublist(start, end);
     final maybeMore = _all.length >= _limit;
+    final sortIndex = _keys.indexOf(_sortColumn);
 
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        summary,
+        const SizedBox(height: 14),
         Expanded(
-          child: SingleChildScrollView(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: DataTable(
-                showCheckboxColumn: false,
-                sortColumnIndex: _sortColumn,
-                sortAscending: _ascending,
-                columns: [
-                  _col('Time', 0),
-                  _col('Bus', 1),
-                  _col('Operator', 2),
-                  _col('Road', 3),
-                  _col('Speed', 4, numeric: true),
-                  _col('Limit', 5, numeric: true),
-                  _col('Excess', 6, numeric: true),
-                  _col('Duration', 7, numeric: true),
-                  _col('Severity', 8),
-                ],
-                rows: [
-                  for (final v in visible)
-                    DataRow(
-                      onSelectChanged: (_) => _showDetail(v),
-                      cells: [
-                        DataCell(Text(_time(v.timestamp))),
-                        DataCell(Text(_plate(v))),
-                        DataCell(Text(_operatorName(v))),
-                        DataCell(Text(v.roadName ?? 'Unknown road')),
-                        DataCell(Text('${v.speedKmh.round()} km/h')),
-                        DataCell(SpeedLimitSign(limit: v.limitKmh.round(), size: 30)),
-                        DataCell(Text('+${v.excessKmh.round()} km/h')),
-                        DataCell(Text('${v.durationSec} s')),
-                        DataCell(SeverityChip(v.severity)),
+          child: Card(
+            clipBehavior: Clip.antiAlias,
+            child: LayoutBuilder(
+              builder: (context, c) => SingleChildScrollView(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minWidth: c.maxWidth),
+                    child: DataTable(
+                      showCheckboxColumn: false,
+                      sortColumnIndex: sortIndex < 0 ? null : sortIndex,
+                      sortAscending: _ascending,
+                      dataRowMinHeight: 58,
+                      dataRowMaxHeight: 62,
+                      columns: [
+                        _col('Time', 0),
+                        _col('Bus', 1),
+                        _col('Road', 2),
+                        _col('Speed', 3),
+                        _col('Over by', 4),
+                        _col('Duration', 5),
+                        _col('Level', 6),
+                      ],
+                      rows: [
+                        for (final v in visible)
+                          DataRow(
+                            onSelectChanged: (_) => _showDetail(v),
+                            cells: [
+                              DataCell(Text(_short(v.timestamp))),
+                              DataCell(Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(_plate(v),
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w700)),
+                                  Text(_operatorName(v),
+                                      style: const TextStyle(
+                                          fontSize: 12,
+                                          color: DashColors.muted)),
+                                ],
+                              )),
+                              DataCell(Text(v.roadName ?? 'Unknown road')),
+                              DataCell(Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text('${v.speedKmh.round()} km/h',
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w600)),
+                                  const SizedBox(width: 8),
+                                  SpeedLimitSign(
+                                      limit: v.limitKmh.round(), size: 28),
+                                ],
+                              )),
+                              DataCell(Text('+${v.excessKmh.round()} km/h',
+                                  style: TextStyle(
+                                      color: severityColor(v.severity),
+                                      fontWeight: FontWeight.w700))),
+                              DataCell(Text('${v.durationSec} s')),
+                              DataCell(SeverityChip(v.severity)),
+                            ],
+                          ),
                       ],
                     ),
-                ],
+                  ),
+                ),
               ),
             ),
           ),
         ),
-        const Divider(height: 1),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          child: Wrap(
-            spacing: 12,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                '${start + 1}-$end of ${rows.length} matching '
-                '(loaded ${_all.length}${maybeMore ? '+' : ''})',
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Text(
+              '${start + 1}-$end of ${rows.length}',
+              style: const TextStyle(color: DashColors.muted, fontSize: 12.5),
+            ),
+            if (maybeMore)
+              TextButton(
+                onPressed: () {
+                  _limit += _batch;
+                  _load();
+                },
+                child: const Text('Load more'),
               ),
-              IconButton(
-                icon: const Icon(Icons.chevron_left),
-                onPressed: page > 0 ? () => setState(() => _page = page - 1) : null,
-              ),
-              Text('Page ${page + 1} / $pages'),
-              IconButton(
-                icon: const Icon(Icons.chevron_right),
-                onPressed:
-                    page < pages - 1 ? () => setState(() => _page = page + 1) : null,
-              ),
-              if (maybeMore)
-                TextButton(
-                  onPressed: () {
-                    _limit += _batch;
-                    _load();
-                  },
-                  child: Text('Load $_batch more'),
-                ),
-            ],
-          ),
+            const Spacer(),
+            IconButton(
+              tooltip: 'Previous',
+              icon: const Icon(Icons.chevron_left),
+              onPressed: page > 0 ? () => setState(() => _page = page - 1) : null,
+            ),
+            Text('${page + 1} / $pages'),
+            IconButton(
+              tooltip: 'Next',
+              icon: const Icon(Icons.chevron_right),
+              onPressed:
+                  page < pages - 1 ? () => setState(() => _page = page + 1) : null,
+            ),
+          ],
         ),
       ],
     );
   }
 
-  DataColumn _col(String label, int index, {bool numeric = false}) {
+  DataColumn _col(String label, int index) {
     return DataColumn(
       label: Text(label),
-      numeric: numeric,
       onSort: (i, asc) => setState(() {
-        _sortColumn = i;
+        _sortColumn = _keys[i];
         _ascending = asc;
         _page = 0;
       }),
@@ -419,6 +481,15 @@ class _ViolationsPageState extends State<ViolationsPage> {
 
 String _two(int n) => n.toString().padLeft(2, '0');
 String _day(DateTime t) => '${t.year}-${_two(t.month)}-${_two(t.day)}';
+const _months = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+/// e.g. "24 Dec · 08:10"
+String _short(DateTime t) =>
+    '${t.day} ${_months[t.month - 1]} · ${_two(t.hour)}:${_two(t.minute)}';
+
 String _time(DateTime t) =>
     '${_day(t)} ${_two(t.hour)}:${_two(t.minute)}:${_two(t.second)}';
 
@@ -486,7 +557,6 @@ class _ViolationDialog extends StatelessWidget {
                     '(${v.excessPercent.toStringAsFixed(0)}%)',
               ),
               row('Duration', '${v.durationSec} s'),
-              row('High-risk zone', v.highRiskZone ? 'Yes' : 'No'),
               row('Trip ID', v.tripId),
               row(
                 'Location',
@@ -550,6 +620,34 @@ class _ViolationDialog extends StatelessWidget {
           child: const Text('Close'),
         ),
       ],
+    );
+  }
+}
+
+/// small summary box at the top
+class _Stat extends StatelessWidget {
+  const _Stat({required this.value, required this.label, required this.color});
+  final String value;
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 150,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(value, style: dashDisplay(size: 20, color: color)),
+          Text(label,
+              style: const TextStyle(fontSize: 12, color: DashColors.muted)),
+        ],
+      ),
     );
   }
 }

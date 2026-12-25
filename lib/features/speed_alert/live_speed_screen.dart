@@ -879,8 +879,7 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
           speedKmh: update.smoothedSpeedKmh,
           limitKmh: resolved.effectiveLimitKmh,
           roadName: displayRoadName,
-          zoneLabel: resolved.activeZoneLabel ??
-              (resolved.isHighRiskZone ? 'High-risk road' : null),
+          zoneLabel: resolved.activeZoneLabel,
         ),
       );
     }

@@ -1,35 +1,36 @@
 import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Look of the operator dashboard: Malaysian expressway signage.
-/// Deep sign green for structure, white for text on it, a centre-line yellow
-/// used only to mark the current place, and the regulatory red of a
-/// speed-limit sign. Only the dashboard uses this theme; the passenger app
-/// keeps its own.
+/// Dashboard look: same emerald colours as the passenger app, but a clean
+/// light admin layout (white cards, soft borders, rounded corners).
 class DashColors {
-  static const green = Color(0xFF0B4F3F); // expressway sign green
-  static const greenDark = Color(0xFF083D31);
-  static const greenTint = Color(0xFFD9EAE2);
-  static const paper = Color(0xFFF4F6F3); // page background
-  static const ink = Color(0xFF1F2A26); // text
-  static const muted = Color(0xFF5B6A63);
-  static const line = Color(0xFFD9DFDA);
-  static const yellow = Color(0xFFF5B700); // centre line
-  static const red = Color(0xFFD32F2F); // speed-limit ring
+  static const green = Color(0xFF1F6E5C); // app teal, main colour
+  static const greenDark = Color(0xFF0B2E26); // app deep green, text on light
+  static const emerald = Color(0xFF10B981); // bright accent
+  static const mint = Color(0xFF6EE7B7);
+  static const greenTint = Color(0xFFE6F7F1); // selected / soft fill
+  static const paper = Color(0xFFEFF4F2); // page background
+  static const sidebar = Color(0xFFF6FAF8);
+  static const ink = Color(0xFF0B2E26);
+  static const muted = Color(0xFF6B7D77);
+  static const line = Color(0xFFE3EBE8);
+  static const yellow = Color(0xFFF5B700);
+  static const amber = Color(0xFFF59E0B);
+  static const orange = Color(0xFFEA580C);
+  static const red = Color(0xFFDC2626);
 }
 
-/// Overpass (a typeface derived from highway signage) for headings, plates
-/// and big numbers.
+/// Headings and big numbers.
 TextStyle dashDisplay({
   double size = 20,
   FontWeight weight = FontWeight.w700,
   Color? color,
 }) =>
-    GoogleFonts.overpass(
+    GoogleFonts.inter(
       fontSize: size,
       fontWeight: weight,
-      color: color,
-      letterSpacing: -0.2,
+      color: color ?? DashColors.ink,
+      letterSpacing: -0.3,
     );
 
 ThemeData buildDashboardTheme() {
@@ -39,8 +40,8 @@ ThemeData buildDashboardTheme() {
   ).copyWith(
     primary: DashColors.green,
     onPrimary: Colors.white,
-    secondary: DashColors.yellow,
-    onSecondary: DashColors.ink,
+    secondary: DashColors.emerald,
+    onSecondary: Colors.white,
     surface: Colors.white,
     onSurface: DashColors.ink,
     error: DashColors.red,
@@ -51,25 +52,10 @@ ThemeData buildDashboardTheme() {
   );
 
   final baseText = ThemeData(useMaterial3: true, colorScheme: scheme).textTheme;
-  final body = GoogleFonts.ibmPlexSansTextTheme(baseText)
+  final text = GoogleFonts.interTextTheme(baseText)
       .apply(bodyColor: DashColors.ink, displayColor: DashColors.ink);
 
-  TextStyle? head(TextStyle? s, FontWeight w) => s == null
-      ? null
-      : GoogleFonts.overpass(textStyle: s, fontWeight: w, letterSpacing: -0.2);
-
-  final text = body.copyWith(
-    headlineLarge: head(body.headlineLarge, FontWeight.w800),
-    headlineMedium: head(body.headlineMedium, FontWeight.w800),
-    headlineSmall: head(body.headlineSmall, FontWeight.w700),
-    titleLarge: head(body.titleLarge, FontWeight.w700),
-    titleMedium: head(body.titleMedium, FontWeight.w600),
-    titleSmall: head(body.titleSmall, FontWeight.w600),
-  );
-
-  final smallRadius = RoundedRectangleBorder(
-    borderRadius: BorderRadius.circular(4),
-  );
+  final radius = RoundedRectangleBorder(borderRadius: BorderRadius.circular(10));
 
   return ThemeData(
     useMaterial3: true,
@@ -81,32 +67,33 @@ ThemeData buildDashboardTheme() {
       thickness: 1,
       space: 1,
     ),
-    // Flat panels with a thin outline instead of floating shadows.
+    // white cards with a soft border, like the reference
     cardTheme: CardThemeData(
       elevation: 0,
       color: Colors.white,
       surfaceTintColor: Colors.transparent,
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(16),
         side: const BorderSide(color: DashColors.line),
       ),
     ),
     dataTableTheme: DataTableThemeData(
-      headingRowColor: const WidgetStatePropertyAll(Color(0xFFE8EEEA)),
-      headingTextStyle: GoogleFonts.overpass(
-        fontSize: 13,
-        fontWeight: FontWeight.w700,
-        color: DashColors.ink,
+      headingRowColor: const WidgetStatePropertyAll(Colors.white),
+      headingTextStyle: GoogleFonts.inter(
+        fontSize: 12,
+        fontWeight: FontWeight.w500,
+        color: DashColors.muted,
       ),
-      dataTextStyle: GoogleFonts.ibmPlexSans(
+      dataTextStyle: GoogleFonts.inter(
         fontSize: 13,
+        fontWeight: FontWeight.w500,
         color: DashColors.ink,
       ),
       dataRowColor: WidgetStateProperty.resolveWith((states) {
         if (states.contains(WidgetState.selected)) return DashColors.greenTint;
         if (states.contains(WidgetState.hovered)) {
-          return const Color(0xFFEEF3EF);
+          return const Color(0xFFF3F8F6);
         }
         return null;
       }),
@@ -121,55 +108,74 @@ ThemeData buildDashboardTheme() {
       selectedColor: DashColors.greenTint,
       checkmarkColor: DashColors.green,
       side: const BorderSide(color: DashColors.line),
-      shape: smallRadius,
-      labelStyle: GoogleFonts.ibmPlexSans(fontSize: 13, color: DashColors.ink),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(99)),
+      labelStyle: GoogleFonts.inter(
+        fontSize: 12.5,
+        fontWeight: FontWeight.w500,
+        color: DashColors.ink,
+      ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         backgroundColor: DashColors.green,
         foregroundColor: Colors.white,
-        shape: smallRadius,
-        textStyle: GoogleFonts.overpass(
-          fontSize: 14,
-          fontWeight: FontWeight.w700,
-        ),
+        shape: radius,
+        textStyle: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.w600),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        foregroundColor: DashColors.green,
-        side: const BorderSide(color: DashColors.green),
-        shape: smallRadius,
+        foregroundColor: DashColors.ink,
+        side: const BorderSide(color: DashColors.line),
+        shape: radius,
+        textStyle: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         foregroundColor: DashColors.green,
-        shape: smallRadius,
+        shape: radius,
       ),
     ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: Colors.white,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: const BorderSide(color: DashColors.line),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: const BorderSide(color: DashColors.line),
+      ),
+    ),
+    tabBarTheme: TabBarThemeData(
+      labelColor: DashColors.ink,
+      unselectedLabelColor: DashColors.muted,
+      indicatorColor: DashColors.green,
+      labelStyle: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600),
+      unselectedLabelStyle:
+          GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w500),
+    ),
     navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: DashColors.green,
-      indicatorColor: DashColors.greenDark,
+      backgroundColor: Colors.white,
+      indicatorColor: DashColors.greenTint,
       labelTextStyle: WidgetStateProperty.resolveWith((states) {
         final on = states.contains(WidgetState.selected);
-        return TextStyle(
-          fontSize: 12,
+        return GoogleFonts.inter(
+          fontSize: 11.5,
           fontWeight: on ? FontWeight.w700 : FontWeight.w500,
-          color: on ? Colors.white : Colors.white70,
+          color: on ? DashColors.ink : DashColors.muted,
         );
       }),
       iconTheme: WidgetStateProperty.resolveWith((states) {
         final on = states.contains(WidgetState.selected);
-        return IconThemeData(color: on ? DashColors.yellow : Colors.white70);
+        return IconThemeData(color: on ? DashColors.green : DashColors.muted);
       }),
     ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: DashColors.ink,
-      contentTextStyle: GoogleFonts.ibmPlexSans(
-        fontSize: 14,
-        color: Colors.white,
-      ),
+      contentTextStyle: GoogleFonts.inter(fontSize: 14, color: Colors.white),
     ),
   );
 }
