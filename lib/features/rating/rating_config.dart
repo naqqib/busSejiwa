@@ -10,7 +10,7 @@ class RatingConfig {
     this.minExposureKm = 100,
     this.maxGpsAccuracyM = 30,
     this.maxRealSpeedKmh = 150,
-    this.minTripDuration = const Duration(minutes: 3), // short city bus rides still count
+    this.minTripDuration = const Duration(seconds: 90), // short city bus rides still count
     this.minTripDistanceKm = 1,
     this.fixedLimitKmh,
     this.fallbackLimitKmh = 60,

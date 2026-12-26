@@ -8,7 +8,7 @@ export const CONFIG = {
   minExposureKm: 100,
   maxGpsAccuracyM: 30,
   maxRealSpeedKmh: 150,
-  minTripMinutes: 3,
+  minTripMinutes: 1.5,
   minTripDistanceKm: 1,
   fallbackLimitKmh: 60,
   grace: { motorway: 180, main: 120, state: 60, normal: 30 },

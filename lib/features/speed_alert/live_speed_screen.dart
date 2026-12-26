@@ -92,7 +92,7 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
   int _violationsThisTrip = 0;
   double? _liveScore; // bus score, updates during the ride
   double? _startScore; // bus score when this ride started
-  bool _rideCountsNow = false; // ride passed 3 min + 1 km
+  bool _rideCountsNow = false; // ride passed 1.5 min + 1 km
   bool _isMapReady = false;
   bool _hasGpsFix = false;
   bool _receivedLiveStreamFix = false;
@@ -246,7 +246,7 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
       if (!mounted || !widget.isActive) return;
       final now = DateTime.now();
 
-      // speeding in the first minutes only counts once the ride is 3 min + 1 km.
+      // speeding in the first minutes only counts once the ride is 1.5 min + 1 km.
       // checked every second (not on gps) so it works even if the bus stopped
       final started = _tripStartedAt;
       if (!_isDemoMode &&
@@ -254,7 +254,7 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
           _currentTripId != null &&
           _violationsThisTrip > 0 &&
           started != null &&
-          now.difference(started) >= const Duration(minutes: 3) &&
+          now.difference(started) >= const Duration(seconds: 90) &&
           _complianceTracker.distanceKm >= 1) {
         _rideCountsNow = true;
         unawaited(_refreshLiveScore());
@@ -431,9 +431,9 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
       _logCompletedEpisode(pending, updateUi: false);
     }
     _currentTripId = null;
-    // same minimum as the rating (3 min and 1 km), shorter rides dont count
+    // same minimum as the rating (1.5 min and 1 km), shorter rides dont count
     final rideTime = DateTime.now().difference(_tripStartedAt ?? DateTime.now());
-    final tooShort = rideTime < const Duration(minutes: 3) ||
+    final tooShort = rideTime < const Duration(seconds: 90) ||
         _complianceTracker.distanceKm < 1;
     try {
       await _repository.completeTrip(
@@ -447,7 +447,7 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
       if (!mounted) return;
       if (!result.notRated) setState(() => _liveScore = result.score);
       final msg = tooShort || result.notRated
-          ? 'Trip saved, but too short to count (need 3 min and 1 km).'
+          ? 'Trip saved, but too short to count (need 1.5 min and 1 km).'
           : 'Trip saved. Bus score is now ${result.score.toStringAsFixed(0)}.';
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     } catch (e) {
