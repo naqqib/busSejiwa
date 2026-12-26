@@ -325,7 +325,7 @@ void main() {
       busId: busId,
       userId: 'u',
       startTime: now,
-      endTime: now.add(const Duration(minutes: 2)),
+      endTime: now.add(const Duration(minutes: 1)),
       status: TripStatus.completed,
       distanceKm: 1,
     );
