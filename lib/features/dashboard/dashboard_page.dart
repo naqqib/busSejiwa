@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../core/models/models.dart';
 import '../../core/services/auth_service.dart';
@@ -31,22 +32,152 @@ class _DashboardPageState extends State<DashboardPage> {
   late final ThemeData _theme = buildDashboardTheme();
   int _index = 0;
 
-  static const _sections = <_Section>[
-    _Section('Overview', Icons.space_dashboard_outlined,
-        'Live map of buses with a passenger on board, plus today\'s numbers.'),
-    _Section('Violations', Icons.warning_amber_rounded,
-        'Every speeding event recorded by passengers.'),
-    _Section('Bus Safety', Icons.shield_outlined,
-        'Safety score of each bus (100 = never speeds). Worst buses first.'),
-    _Section('Coaching reports', Icons.school_outlined,
-        'What each bus did wrong and what to tell the driver.'),
-    _Section('Bus list', Icons.directions_bus_outlined,
-        'Every bus in the dataset, with its QR.'),
-    _Section('Export', Icons.download_outlined,
-        'Download a compliance summary as CSV or PDF.'),
+  List<_Section> get _sections => [
+    const _Section(
+      'Overview',
+      Icons.space_dashboard_outlined,
+      'Live map of buses with a passenger on board, plus today\'s numbers.',
+    ),
+    const _Section(
+      'Violations',
+      Icons.warning_amber_rounded,
+      'Every speeding event recorded by passengers.',
+    ),
+    const _Section(
+      'Bus Safety',
+      Icons.shield_outlined,
+      'Safety score of each bus (100 = never speeds). Worst buses first.',
+    ),
+    const _Section(
+      'Coaching reports',
+      Icons.school_outlined,
+      'What each bus did wrong and what to tell the driver.',
+    ),
+    const _Section(
+      'Bus list',
+      Icons.directions_bus_outlined,
+      'Every bus in the dataset, with its QR.',
+    ),
+    const _Section(
+      'Export',
+      Icons.download_outlined,
+      'Download a compliance summary as CSV or PDF.',
+    ),
+    if (widget.user.isAdmin)
+      const _Section(
+        'Broadcast',
+        Icons.campaign_outlined,
+        'Send real-time announcements to all passengers.',
+      ),
   ];
-
   void _open(int i) => setState(() => _index = i);
+
+  void _showBroadcastDialog(BuildContext context) {
+    final titleCtrl = TextEditingController();
+    final msgCtrl = TextEditingController();
+    String priority = 'info';
+    bool sending = false;
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => AlertDialog(
+          title: const Text('Broadcast to Passengers'),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: titleCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Title (e.g. Heavy Rain Advisory)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: msgCtrl,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    labelText: 'Message to all passengers',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Priority',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final p in const ['info', 'warning', 'urgent'])
+                      ChoiceChip(
+                        label: Text(p.toUpperCase()),
+                        selected: priority == p,
+                        onSelected: (_) => setModalState(() => priority = p),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: sending ? null : () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton.icon(
+              icon: const Icon(Icons.campaign_rounded, size: 18),
+              label: Text(sending ? 'Sending...' : 'Send Broadcast'),
+              onPressed: sending
+                  ? null
+                  : () async {
+                      final title = titleCtrl.text.trim();
+                      final msg = msgCtrl.text.trim();
+                      if (title.isEmpty || msg.isEmpty) return;
+
+                      setModalState(() => sending = true);
+                      try {
+                        await FirebaseFirestore.instance
+                            .collection('announcements')
+                            .add({
+                              'title': title,
+                              'message': msg,
+                              'priority': priority,
+                              'senderName': widget.user.name.isEmpty
+                                  ? 'BusSejiwa Admin'
+                                  : widget.user.name,
+                              'createdAt': FieldValue.serverTimestamp(),
+                            });
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (mounted) {
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Broadcast sent to all passengers!',
+                              ),
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        setModalState(() => sending = false);
+                        if (mounted) {
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            SnackBar(content: Text('Failed to send: $e')),
+                          );
+                        }
+                      }
+                    },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _body() {
     switch (_index) {
@@ -60,8 +191,10 @@ class _DashboardPageState extends State<DashboardPage> {
         return CoachingPage(user: widget.user);
       case 4:
         return BusListPage(user: widget.user);
-      default:
+      case 5:
         return ExportPage(user: widget.user);
+      default:
+        return _BroadcastPage(user: widget.user);
     }
   }
 
@@ -71,9 +204,7 @@ class _DashboardPageState extends State<DashboardPage> {
     final section = _sections[_index];
 
     final panel = Container(
-      margin: wide
-          ? const EdgeInsets.fromLTRB(0, 12, 12, 12)
-          : EdgeInsets.zero,
+      margin: wide ? const EdgeInsets.fromLTRB(0, 12, 12, 12) : EdgeInsets.zero,
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(wide ? 20 : 0),
@@ -195,7 +326,9 @@ class _Sidebar extends StatelessWidget {
                     Text(
                       user.isAdmin ? 'Admin console' : 'Operator console',
                       style: const TextStyle(
-                          fontSize: 11.5, color: DashColors.muted),
+                        fontSize: 11.5,
+                        color: DashColors.muted,
+                      ),
                     ),
                   ],
                 ),
@@ -235,12 +368,16 @@ class _Sidebar extends StatelessWidget {
                         user.name,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                            fontWeight: FontWeight.w600, fontSize: 13),
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
                       ),
                       Text(
                         user.isAdmin ? 'Admin' : 'Operator',
                         style: const TextStyle(
-                            fontSize: 11.5, color: DashColors.muted),
+                          fontSize: 11.5,
+                          color: DashColors.muted,
+                        ),
                       ),
                     ],
                   ),
@@ -267,12 +404,12 @@ class _MenuHeading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        child: Text(
-          text,
-          style: const TextStyle(fontSize: 11.5, color: DashColors.muted),
-        ),
-      );
+    padding: const EdgeInsets.symmetric(horizontal: 10),
+    child: Text(
+      text,
+      style: const TextStyle(fontSize: 11.5, color: DashColors.muted),
+    ),
+  );
 }
 
 /// Selected item = white pill with a soft shadow.
@@ -301,7 +438,8 @@ class _MenuItem extends StatelessWidget {
             color: selected ? Colors.white : Colors.transparent,
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
-                color: selected ? DashColors.line : Colors.transparent),
+              color: selected ? DashColors.line : Colors.transparent,
+            ),
             boxShadow: selected
                 ? const [
                     BoxShadow(
@@ -361,8 +499,10 @@ class _TopBar extends StatelessWidget {
         children: [
           const Text('BusSejiwa', style: crumb),
           const Icon(Icons.chevron_right, size: 16, color: DashColors.muted),
-          Text(user.isAdmin ? 'Admin console' : 'Operator console',
-              style: crumb),
+          Text(
+            user.isAdmin ? 'Admin console' : 'Operator console',
+            style: crumb,
+          ),
           const Icon(Icons.chevron_right, size: 16, color: DashColors.muted),
           Text(
             section.label,
@@ -464,8 +604,8 @@ class _OverviewPageState extends State<_OverviewPage> {
   late final Stream<List<Bus>> _buses = _service.streamAllBuses();
   late final Stream<List<Rating>> _ratings = RatingService().streamAllRatings();
   late final Stream<int> _alertsToday = _service.violationsTodayCount();
-  late final Stream<List<Violation>> _impossible =
-      RatingService().streamImpossibleSpeeds();
+  late final Stream<List<Violation>> _impossible = RatingService()
+      .streamImpossibleSpeeds();
   Timer? _tick;
 
   @override
@@ -489,8 +629,18 @@ class _OverviewPageState extends State<_OverviewPage> {
   String _today() {
     const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
     ];
     final d = DateTime.now();
     return '${days[d.weekday - 1]}, ${d.day} ${months[d.month - 1]} ${d.year}';
@@ -517,35 +667,36 @@ class _OverviewPageState extends State<_OverviewPage> {
                 final ids = {for (final b in allBuses) b.id};
                 final live = LiveTrips.byBus(tripSnap.data ?? const [])
                   ..removeWhere((id, _) => !ids.contains(id));
-                final rated = (rSnap.data ?? const <Rating>[])
-                    .where((r) => ids.contains(r.busId) && r.tripsCounted > 0)
-                    .toList()
-                  ..sort((a, b) => a.score.compareTo(b.score));
+                final rated =
+                    (rSnap.data ?? const <Rating>[])
+                        .where(
+                          (r) => ids.contains(r.busId) && r.tripsCounted > 0,
+                        )
+                        .toList()
+                      ..sort((a, b) => a.score.compareTo(b.score));
                 // "in use" = a passenger already rode it (rated) or is on it now
                 final ratedIds = {for (final r in rated) r.busId};
                 final buses = allBuses
-                    .where((b) =>
-                        ratedIds.contains(b.id) || live.containsKey(b.id))
+                    .where(
+                      (b) => ratedIds.contains(b.id) || live.containsKey(b.id),
+                    )
                     .toList();
 
                 final safe = rated.where((r) => r.score >= 80).length;
-                final some =
-                    rated.where((r) => r.score >= 60 && r.score < 80).length;
+                final some = rated
+                    .where((r) => r.score >= 60 && r.score < 80)
+                    .length;
                 final risky = rated.where((r) => r.score < 60).length;
                 final avg = rated.isEmpty
                     ? null
                     : rated.fold<double>(0, (a, r) => a + r.score) /
-                        rated.length;
+                          rated.length;
 
                 return LayoutBuilder(
                   builder: (context, c) {
                     final wide = c.maxWidth >= 900;
                     final cards = [
-                      _LiveCard(
-                        buses: buses,
-                        live: live,
-                        onOpen: null,
-                      ),
+                      _LiveCard(buses: buses, live: live, onOpen: null),
                       _ScoreCard(
                         avg: avg,
                         rated: rated,
@@ -583,13 +734,16 @@ class _OverviewPageState extends State<_OverviewPage> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text('Hi $role',
-                                        style: dashDisplay(size: 22)),
+                                    Text(
+                                      'Hi $role',
+                                      style: dashDisplay(size: 22),
+                                    ),
                                     const Text(
                                       'Here\'s how the fleet is doing. Tap a card to see more.',
                                       style: TextStyle(
-                                          color: DashColors.muted,
-                                          fontSize: 13),
+                                        color: DashColors.muted,
+                                        fontSize: 13,
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -626,8 +780,10 @@ class _OverviewPageState extends State<_OverviewPage> {
                             ),
                           const SizedBox(height: 22),
                           // score pills
-                          Text('Bus safety at a glance',
-                              style: dashDisplay(size: 15)),
+                          Text(
+                            'Bus safety at a glance',
+                            style: dashDisplay(size: 15),
+                          ),
                           const SizedBox(height: 10),
                           Wrap(
                             spacing: 12,
@@ -732,14 +888,18 @@ class _CardShell extends StatelessWidget {
                   Text(
                     title,
                     style: const TextStyle(
-                        fontWeight: FontWeight.w600, fontSize: 13.5),
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13.5,
+                    ),
                   ),
                   const Spacer(),
                   if (link != null)
                     Text(
                       link!,
                       style: const TextStyle(
-                          fontSize: 11.5, color: DashColors.muted),
+                        fontSize: 11.5,
+                        color: DashColors.muted,
+                      ),
                     ),
                 ],
               ),
@@ -764,8 +924,10 @@ class _BigNumber extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(value, style: dashDisplay(size: 26, weight: FontWeight.w600)),
-        Text(caption,
-            style: const TextStyle(fontSize: 12, color: DashColors.muted)),
+        Text(
+          caption,
+          style: const TextStyle(fontSize: 12, color: DashColors.muted),
+        ),
       ],
     );
   }
@@ -897,30 +1059,34 @@ class _TodayCard extends StatelessWidget {
   final VoidCallback? onOpen;
 
   Widget _stat(String value, String label, Color dot) => Expanded(
-        child: Column(
-          children: [
-            Text(value, style: dashDisplay(size: 22, weight: FontWeight.w600)),
-            const SizedBox(height: 4),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: dot.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(99),
+    child: Column(
+      children: [
+        Text(value, style: dashDisplay(size: 22, weight: FontWeight.w600)),
+        const SizedBox(height: 4),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+            color: dot.withValues(alpha: 0.1),
+            borderRadius: BorderRadius.circular(99),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircleAvatar(radius: 3, backgroundColor: dot),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  CircleAvatar(radius: 3, backgroundColor: dot),
-                  const SizedBox(width: 4),
-                  Text(label,
-                      style: const TextStyle(
-                          fontSize: 11, fontWeight: FontWeight.w600)),
-                ],
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
-      );
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -934,8 +1100,11 @@ class _TodayCard extends StatelessWidget {
         children: [
           _stat(alerts == null ? '…' : '$alerts', 'Speeding', DashColors.amber),
           _stat('$risky', 'Speeding', DashColors.red),
-          _stat(gpsToCheck == null ? '…' : '$gpsToCheck', 'GPS to check',
-              DashColors.muted),
+          _stat(
+            gpsToCheck == null ? '…' : '$gpsToCheck',
+            'GPS to check',
+            DashColors.muted,
+          ),
         ],
       ),
     );
@@ -989,17 +1158,28 @@ class _StatusPill extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(total == null ? '$count' : '$count/$total',
-                      style: const TextStyle(
-                          fontWeight: FontWeight.w700, fontSize: 14)),
-                  Text(label,
-                      style: const TextStyle(
-                          fontSize: 11.5, color: DashColors.muted)),
+                  Text(
+                    total == null ? '$count' : '$count/$total',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                    ),
+                  ),
+                  Text(
+                    label,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: DashColors.muted,
+                    ),
+                  ),
                 ],
               ),
             ),
-            const Icon(Icons.chevron_right_rounded,
-                size: 18, color: DashColors.muted),
+            const Icon(
+              Icons.chevron_right_rounded,
+              size: 18,
+              color: DashColors.muted,
+            ),
           ],
         ),
       ),
@@ -1025,11 +1205,210 @@ class _Chip extends StatelessWidget {
         children: [
           Icon(icon, size: 14, color: DashColors.muted),
           const SizedBox(width: 6),
-          Text(text,
-              style: const TextStyle(
-                  fontSize: 12, fontWeight: FontWeight.w600)),
+          Text(
+            text,
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+          ),
         ],
       ),
     );
   }
 }
+
+// --------------------------------------------------------------- broadcast
+
+class _BroadcastPage extends StatefulWidget {
+  const _BroadcastPage({required this.user});
+  final AppUser user;
+
+  @override
+  State<_BroadcastPage> createState() => _BroadcastPageState();
+}
+
+class _BroadcastPageState extends State<_BroadcastPage> {
+  final _titleCtrl = TextEditingController();
+  final _msgCtrl = TextEditingController();
+  String _priority = 'info';
+  bool _sending = false;
+
+  @override
+  void dispose() {
+    _titleCtrl.dispose();
+    _msgCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _sendBroadcast() async {
+    final title = _titleCtrl.text.trim();
+    final msg = _msgCtrl.text.trim();
+    if (title.isEmpty || msg.isEmpty) return;
+
+    setState(() => _sending = true);
+    try {
+      await FirebaseFirestore.instance.collection('announcements').add({
+        'title': title,
+        'message': msg,
+        'priority': _priority,
+        'senderName':
+            widget.user.name.isEmpty ? 'BusSejiwa Admin' : widget.user.name,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+
+      _titleCtrl.clear();
+      _msgCtrl.clear();
+      if (!mounted) return;
+      setState(() {
+        _sending = false;
+        _priority = 'info';
+      });
+
+      // Pop-out success window
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          icon: const Icon(
+            Icons.check_circle_rounded,
+            color: DashColors.emerald,
+            size: 48,
+          ),
+          title: const Text('Broadcast Sent!'),
+          content: Text(
+            'Your announcement "$title" has been delivered live to all passengers.',
+            textAlign: TextAlign.center,
+          ),
+          actionsAlignment: MainAxisAlignment.center,
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Done'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _sending = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to send broadcast: $e')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('New Passenger Announcement',
+                      style: dashDisplay(size: 16)),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: _titleCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Title (e.g. Heavy Rain Advisory)',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _msgCtrl,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      labelText: 'Message to all passengers',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Priority',
+                    style:
+                        TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final p in const ['info', 'warning', 'urgent'])
+                        ChoiceChip(
+                          label: Text(p.toUpperCase()),
+                          selected: _priority == p,
+                          onSelected: (_) => setState(() => _priority = p),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  FilledButton.icon(
+                    onPressed: _sending ? null : _sendBroadcast,
+                    icon: const Icon(Icons.campaign_rounded, size: 18),
+                    label: Text(_sending ? 'Sending...' : 'Send Broadcast'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 22),
+          Text('Recent Broadcasts', style: dashDisplay(size: 16)),
+          const SizedBox(height: 10),
+          StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+            stream: FirebaseFirestore.instance
+                .collection('announcements')
+                .orderBy('createdAt', descending: true)
+                .limit(15)
+                .snapshots(),
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Center(child: CircularProgressIndicator()),
+                );
+              }
+              final docs = snapshot.data?.docs ?? [];
+              if (docs.isEmpty) {
+                return const Text(
+                  'No broadcasts sent yet.',
+                  style: TextStyle(color: DashColors.muted),
+                );
+              }
+              return Column(
+                children: [
+                  for (final doc in docs) ...[
+                    Card(
+                      child: ListTile(
+                        leading: const Icon(Icons.campaign_outlined,
+                            color: DashColors.green),
+                        title: Text(
+                          (doc.data()['title'] as String?) ?? 'Notice',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        subtitle: Text((doc.data()['message'] as String?) ?? ''),
+                        trailing: IconButton(
+                          tooltip: 'Delete',
+                          icon: const Icon(Icons.delete_outline,
+                              color: DashColors.muted),
+                          onPressed: () => doc.reference.delete(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+

@@ -5,6 +5,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kDebugMode, ValueNotifier;
 import 'package:material_ui/material_ui.dart';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import '../../core/models/models.dart';
 import '../../core/services/auth_service.dart';
 import '../../core/services/firestore_service.dart';
@@ -19,6 +21,13 @@ import '../test_data/rating_test_data_seeder.dart'; // Naqqib import for the rat
 import 'quick_check_section.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
+
+class EmeraldPalette {
+  EmeraldPalette._();
+
+  static const Color deep = Color(0xFF0B3D32);
+  static const Color teal = Color(0xFF1E7E74);
+}
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -82,6 +91,151 @@ class _HomeScreenState extends State<HomeScreen> {
 
     await prefs.setStringList(_historyKey, updated);
   }
+
+  void _openAnnouncementsSheet(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => Padding(
+        padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+        child: SizedBox(
+          height: MediaQuery.of(context).size.height * 0.72,
+          child: _LiquidGlassContainer(
+            borderRadius: 28,
+            blur: 22,
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Announcements',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: EmeraldPalette.deep,
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        IconButton(
+                          icon: const Icon(
+                            Icons.close_rounded,
+                            color: EmeraldPalette.deep,
+                          ),
+                          onPressed: () => Navigator.pop(context),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                    stream: FirebaseFirestore.instance
+                        .collection('announcements')
+                        .orderBy('createdAt', descending: true)
+                        .limit(20)
+                        .snapshots(),
+                    builder: (context, snapshot) {
+                      if (snapshot.connectionState == ConnectionState.waiting) {
+                        return const Center(
+                          child: CircularProgressIndicator(
+                            color: EmeraldPalette.teal,
+                          ),
+                        );
+                      }
+                      final docs = snapshot.data?.docs ?? [];
+                      if (docs.isEmpty) {
+                        return const Center(
+                          child: Text(
+                            'No announcements from admin yet.',
+                            style: TextStyle(color: Color(0xFF5F7A72)),
+                          ),
+                        );
+                      }
+                      return ListView.separated(
+                        itemCount: docs.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 10),
+                        itemBuilder: (context, index) {
+                          final data = docs[index].data();
+                          final title = (data['title'] as String?) ?? 'Notice';
+                          final message = (data['message'] as String?) ?? '';
+                          final priority =
+                              (data['priority'] as String?) ?? 'info';
+                          final color = priority == 'urgent'
+                              ? Colors.redAccent
+                              : priority == 'warning'
+                              ? Colors.orange
+                              : EmeraldPalette.teal;
+
+                          return Container(
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.88),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: color.withValues(alpha: 0.35),
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Icon(
+                                      Icons.campaign_rounded,
+                                      size: 18,
+                                      color: color,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        title,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          color: EmeraldPalette.deep,
+                                        ),
+                                      ),
+                                    ),
+                                    Text(
+                                      priority.toUpperCase(),
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: color,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  message,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    color: Color(0xFF3E564F),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+
 
   @override
   void dispose() {
@@ -363,7 +517,8 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                             // Liquid Glass Notification Bell
                             TactileTap(
-                              onTap: () => _showComingSoon('Speed Alerts'),
+                              onTap: () => _openAnnouncementsSheet(context),
+
                               child: Stack(
                                 clipBehavior: Clip.none,
                                 children: [
@@ -744,17 +899,6 @@ class _HomeScreenState extends State<HomeScreen> {
                                                 _openPlateLookup('All'),
                                           ),
                                         ),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: _OverviewActionPill(
-                                            icon: Icons
-                                                .report_gmailerrorred_rounded,
-                                            label: 'Report',
-                                            onTap: () => _showComingSoon(
-                                              'Report Incident',
-                                            ),
-                                          ),
-                                        ),
                                       ],
                                     ),
                                     const SizedBox(height: 16),
@@ -819,25 +963,22 @@ class _HomeScreenState extends State<HomeScreen> {
                         KeyedSubtree(
                           key: _servicesKey,
                           child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            mainAxisAlignment:
+                                MainAxisAlignment.spaceEvenly, // <-- CHANGED
                             children: [
                               _IllustratedServiceTile(
                                 label: 'Express',
                                 illustration: const _ServiceIllustration(
                                   type: _BusServiceArt.expressBus,
                                 ),
-                                onTap: () => _openPlateLookup(
-                                  'Express',
-                                ), // <-- CHANGE THIS
+                                onTap: () => _openPlateLookup('Express'),
                               ),
                               _IllustratedServiceTile(
                                 label: 'City Bus',
                                 illustration: const _ServiceIllustration(
                                   type: _BusServiceArt.stageBus,
                                 ),
-                                onTap: () => _openPlateLookup(
-                                  'City Bus',
-                                ), // <-- CHANGE THIS
+                                onTap: () => _openPlateLookup('City Bus'),
                               ),
                               _IllustratedServiceTile(
                                 label: 'Speed',
@@ -845,13 +986,6 @@ class _HomeScreenState extends State<HomeScreen> {
                                   type: _BusServiceArt.speedRadar,
                                 ),
                                 onTap: _openLiveSpeed,
-                              ),
-                              _IllustratedServiceTile(
-                                label: 'Safety',
-                                illustration: const _ServiceIllustration(
-                                  type: _BusServiceArt.safetyShield,
-                                ),
-                                onTap: () => _showComingSoon('Report Incident'),
                               ),
                             ],
                           ),
