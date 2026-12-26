@@ -1,58 +1,44 @@
-# Miscellaneous
-*.class
-*.log
-*.pyc
-*.swp
-.DS_Store
-.atom/
-.build/
-.buildlog/
-.history
-.svn/
-.swiftpm/
-migrate_working_dir/
+# android build output
+/android/build/
+```
 
-# IntelliJ related
-*.iml
-*.ipr
-*.iws
-.idea/
 
-# The .vscode folder contains launch configuration and tasks you configure in
-# VS Code which you may wish to be included in version control, so this line
-# is commented out by default.
-#.vscode/
+---
 
-# Flutter/Dart/Pub related
-**/doc/api/
-**/ios/Flutter/.last_build_id
-.dart_tool/
-.flutter-plugins-dependencies
-.pub-cache/
-.pub/
-/build/
-/coverage/
+## Part C: clean Firestore (run once, one person only)
 
-# Symbolication related
-app.*.symbols
+This deletes every data.gov.my bus (Rapid Penang, Rapid KL, BAS.MY Johor) with its ratings, trips and violations, then adds the 10 demo buses.
 
-# Obfuscation related
-app.*.map.json
+```
+cd scripts
+npm install
+node reset_demo_buses.mjs
+cd ..
+```
 
-# Android Studio will place build artifacts here
-/android/app/debug
-/android/app/profile
-/android/app/release
+You need `scripts/serviceAccountKey.json` (same one the old sync used). Never commit it.
 
-# Widget Preview related
-.widget_preview/
+Then open the app once (any account) so WXY 1234, PNQ 5678 and JDT 9012 get their baseline score.
 
-# Firebase
-firebase-debug.log
-firestore-debug.log
-ui-debug.log
-.firebase/
+---
 
-# Node.js backend sync scripts & Firebase Admin secrets
-scripts/node_modules/
-scripts/serviceAccountKey.json
+## Test and push
+
+```
+flutter pub get
+flutter test
+flutter run -d chrome
+git add lib test scripts/reset_demo_buses.mjs scripts/package.json scripts/package-lock.json README.md .gitignore
+git add -u scripts .github
+git commit -m "Remove data.gov.my Rapid data, add 10 demo buses, live only with passenger on board"
+git push -u origin feature/demo-fleet
+```
+
+`git add -u` records the deleted files. Then open a PR, merge and deploy:
+
+```
+git checkout main
+git pull origin main
+flutter build web
+firebase deploy --only hosting
+```
