@@ -845,6 +845,7 @@ class _LiveTelemetryBanner extends StatelessWidget {
     this.lastSeenAt,
   });
 
+
   String _formatAgo(DateTime? dt) {
     if (dt == null) return 'From passenger phone GPS';
     final diff = DateTime.now().difference(dt);

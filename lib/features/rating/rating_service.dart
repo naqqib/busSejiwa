@@ -42,6 +42,46 @@ class RatingService {
     return result;
   }
 
+  /// live score while the passenger is still on the bus.
+  /// the ride so far counts like it ended now (same 3 min / 1 km rule),
+  /// so the score drops right after a speeding, not only at the end
+  Future<RatingResult> refreshRatingLive({
+    required String busId,
+    required String tripId,
+    required String userId,
+    required DateTime startedAt,
+    required double distanceKm,
+  }) async {
+    final at = DateTime.now();
+    final since = at.subtract(Duration(days: _engine.config.windowDays));
+    final results = await Future.wait([
+      _db.getCompletedTripsForBus(busId, since: since),
+      _db.getViolationsForBus(busId, since: since),
+    ]);
+    final trips = (results[0] as List<Trip>)
+        .where((t) => t.id != tripId)
+        .toList()
+      ..add(Trip(
+        id: tripId,
+        busId: busId,
+        userId: userId,
+        startTime: startedAt,
+        endTime: at,
+        status: TripStatus.completed,
+        distanceKm: distanceKm,
+      ));
+    final result = _engine.calculate(
+      busId: busId,
+      trips: trips,
+      violations: results[1] as List<Violation>,
+      now: at,
+    );
+    if (result.notRated) return result; // nothing to show yet
+    final previous = await _db.getRating(busId);
+    await _db.saveRating(result.toRating(previousTrend: previous?.trend ?? const []));
+    return result;
+  }
+
   /// for speed alert, discarded trips are ignored
   Future<RatingResult?> onTripEnded(Trip trip) async {
     if (trip.status != TripStatus.completed) return null;
