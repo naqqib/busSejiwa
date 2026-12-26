@@ -1,6 +1,5 @@
 import '../../../core/models/models.dart';
 import '../coaching/coaching_report.dart';
-import 'csv_export.dart';
 
 String _two(int n) => n.toString().padLeft(2, '0');
 String dateStamp(DateTime t) => '${t.year}-${_two(t.month)}-${_two(t.day)}';
@@ -9,11 +8,12 @@ String dateTimeStamp(DateTime t) =>
 String dateTimeSeconds(DateTime t) =>
     '${dateTimeStamp(t)}:${_two(t.second)}';
 
-/// Same tiers as the app: Safe 80+, Caution 60-79, Speeds a lot below 60.
+/// Same names as the phone app: Good Safety Record 80+, Moderate Risk 60-79,
+/// Needs Caution below 60.
 String scoreTier(double score) {
-  if (score >= 80) return 'Safe';
-  if (score >= 60) return 'Caution';
-  return 'Speeds a lot';
+  if (score >= 80) return 'Good Safety Record';
+  if (score >= 60) return 'Moderate Risk';
+  return 'Needs Caution';
 }
 
 String penaltyLabel(String key) {
@@ -82,132 +82,4 @@ List<OperatorSummary> summarizeOperators(List<BusReport> reports) {
       return sb.compareTo(sa);
     });
   return list;
-}
-
-// ------------------------------------------------------------------ CSV
-
-String violationLogCsv(List<BusReport> reports) {
-  final items = <MapEntry<Violation, BusReport>>[
-    for (final r in reports)
-      for (final v in r.violations) MapEntry(v, r),
-  ]..sort((a, b) => b.key.timestamp.compareTo(a.key.timestamp));
-
-  return toCsv(
-    [
-      'time',
-      'bus_id',
-      'plate',
-      'operator',
-      'route',
-      'road',
-      'speed_kmh',
-      'limit_kmh',
-      'excess_kmh',
-      'excess_percent',
-      'duration_sec',
-      'severity',
-      'latitude',
-      'longitude',
-      'trip_id',
-    ],
-    [
-      for (final e in items)
-        [
-          dateTimeSeconds(e.key.timestamp),
-          e.key.busId,
-          e.value.plate,
-          e.value.operatorName,
-          e.value.bus?.route ?? '',
-          e.key.roadName ?? '',
-          double.parse(e.key.speedKmh.toStringAsFixed(1)),
-          double.parse(e.key.limitKmh.toStringAsFixed(0)),
-          double.parse(e.key.excessKmh.toStringAsFixed(1)),
-          double.parse(e.key.excessPercent.toStringAsFixed(1)),
-          e.key.durationSec,
-          e.key.severity.name,
-          e.key.location.latitude,
-          e.key.location.longitude,
-          e.key.tripId,
-        ],
-    ],
-  );
-}
-
-String busSummaryCsv(List<BusReport> reports, int days) {
-  final sorted = [...reports]..sort((a, b) => b.total.compareTo(a.total));
-  return toCsv(
-    [
-      'bus_id',
-      'plate',
-      'operator',
-      'route',
-      'period_days',
-      'safety_score',
-      'score_tier',
-      'score_provisional',
-      'events',
-      'critical',
-      'danger',
-      'warning',
-      'avg_excess_kmh',
-      'worst_excess_kmh',
-      'top_speed_kmh',
-      'time_over_limit_sec',
-    ],
-    [
-      for (final r in sorted)
-        [
-          r.busId,
-          r.plate,
-          r.operatorName,
-          r.bus?.route ?? '',
-          days,
-          r.rating == null ? '' : double.parse(r.rating!.score.toStringAsFixed(1)),
-          r.rating == null ? '' : scoreTier(r.rating!.score),
-          r.rating == null ? '' : (r.rating!.isProvisional ? 'yes' : 'no'),
-          r.total,
-          r.countOf(Severity.critical),
-          r.countOf(Severity.danger),
-          r.countOf(Severity.warning),
-          double.parse(r.avgExcess.toStringAsFixed(1)),
-          double.parse(r.maxExcess.toStringAsFixed(1)),
-          double.parse(r.maxSpeed.toStringAsFixed(1)),
-          r.totalDurationSec,
-        ],
-    ],
-  );
-}
-
-String operatorSummaryCsv(List<BusReport> reports, int days) {
-  return toCsv(
-    [
-      'operator_id',
-      'operator',
-      'period_days',
-      'buses',
-      'rated_buses',
-      'avg_safety_score',
-      'events',
-      'critical',
-      'danger',
-      'warning',
-      'avg_excess_kmh',
-    ],
-    [
-      for (final s in summarizeOperators(reports))
-        [
-          s.operatorId,
-          s.name,
-          days,
-          s.buses,
-          s.ratedBuses,
-          s.avgScore == null ? '' : double.parse(s.avgScore!.toStringAsFixed(1)),
-          s.events,
-          s.critical,
-          s.danger,
-          s.warning,
-          double.parse(s.avgExcess.toStringAsFixed(1)),
-        ],
-    ],
-  );
 }
