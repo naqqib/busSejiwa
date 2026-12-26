@@ -16,7 +16,6 @@ import '../lookup/bus_profile_screen.dart';
 import '../lookup/bus_search_overlay.dart';
 import '../lookup/plate_lookup_screen.dart';
 import '../lookup/qr_scan_screen.dart';
-import '../speed_alert/live_speed_screen.dart';
 import '../test_data/rating_test_data_seeder.dart'; // Naqqib import for the rating test data seeder
 import 'quick_check_section.dart';
 
@@ -42,12 +41,10 @@ class _HomeScreenState extends State<HomeScreen> {
   final _homeSearchController = TextEditingController();
   final ValueNotifier<String> _browseCategory = ValueNotifier<String>('All');
 
-  late final Stream<FleetSafetySummary> _fleetSummaryStream;
 
   @override
   void initState() {
     super.initState();
-    _fleetSummaryStream = _firestore.streamFleetSafetySummary();
     _maybeAutoShowWalkthrough();
   }
 
@@ -252,8 +249,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   final _searchKey = GlobalKey();
   final _heroKey = GlobalKey();
-  final _safetyIndexKey = GlobalKey();
-  final _servicesKey = GlobalKey();
   final _navBarKey = GlobalKey();
 
   void _startHomeWalkthrough() {
@@ -361,10 +356,6 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() => _selectedTab = 1);
   }
 
-  void _openLiveSpeed() {
-    setState(() => _selectedTab = 2);
-  }
-
   void _showComingSoon(String feature) {
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text('$feature module coming soon!')));
@@ -388,8 +379,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     showBackButton: false,
                     categoryNotifier: _browseCategory,
                   ), // 1: Buses (Plate Lookup)
-                  LiveSpeedScreen(isActive: _selectedTab == 2), // 2: Live Speed
-                  _buildAccountTab(), // 3: Account
+                  _buildAccountTab(), // 2: Account
                 ],
               ),
               if (_searching)
@@ -415,23 +405,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 desc: 'Scan the QR code on board to verify live speed, compliance, and safety score.',
               ),
               (
-                key: _safetyIndexKey,
-                title: 'Live Fleet Safety Index',
-                desc: 'Tracks real-time average safety scores and active buses across Malaysia.',
-              ),
-              (
-                key: _servicesKey,
-                title: 'Express, City Bus & Speed',
-                desc: 'Jump directly to Express buses, City buses, or start a Live Speed trip monitor.',
-              ),
-              (
                 key: _navBarKey,
                 title: 'Quick Navigation',
-                desc: 'Switch anytime between Home, Buses, Live Speed, and your Account.',
+                desc: 'Switch anytime between Home, Buses and your Account.',
               ),
             ],
             onNext: () {
-              if (_walkthroughStep < 4) {
+              if (_walkthroughStep < 2) {
                 setState(() => _walkthroughStep++);
               } else {
                 _completeWalkthrough();
@@ -756,238 +736,6 @@ class _HomeScreenState extends State<HomeScreen> {
                                 ),
                               ],
                             ),
-                          ),
-                        ),
-                        const SizedBox(height: 18),
-
-                        // 4. Live Liquid Glass Fleet Safety Overview Card
-                        KeyedSubtree(
-                          key: _safetyIndexKey,
-                          child: StreamBuilder<FleetSafetySummary>(
-                            stream: _fleetSummaryStream,
-                            builder: (context, snapshot) {
-                              final isLoading =
-                                  snapshot.connectionState ==
-                                  ConnectionState.waiting;
-                              final summary =
-                                  snapshot.data ?? FleetSafetySummary.empty;
-                              final hasData = summary.totalBuses > 0;
-                              final avg = summary.averageScore;
-
-                              final Color badgeColor = !hasData
-                                  ? const Color(0xFF047857)
-                                  : avg >= 80
-                                  ? const Color(0xFF047857) // Safe Emerald
-                                  : avg >= 60
-                                  ? const Color(0xFFD97706) // Caution Amber
-                                  : const Color(0xFFDC2626); // High-Risk Red
-
-                              return _LiquidGlassContainer(
-                                borderRadius: 28,
-                                blur: 24,
-                                opacity: 0.56,
-                                padding: const EdgeInsets.all(18),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        Text(
-                                          'Fleet Safety Index',
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w600,
-                                            color: const Color(0xFF0B2E26)
-                                                .withValues(alpha: 0.65),
-                                          ),
-                                        ),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 10,
-                                            vertical: 4,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: badgeColor.withValues(
-                                              alpha: 0.14,
-                                            ),
-                                            borderRadius: BorderRadius.circular(
-                                              99,
-                                            ),
-                                            border: Border.all(
-                                              color: badgeColor.withValues(
-                                                alpha: 0.28,
-                                              ),
-                                            ),
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Icon(
-                                                isLoading
-                                                    ? Icons.sync_rounded
-                                                    : Icons.trending_up_rounded,
-                                                size: 13,
-                                                color: badgeColor,
-                                              ),
-                                              const SizedBox(width: 4),
-                                              Text(
-                                                isLoading
-                                                    ? 'Syncing...'
-                                                    : 'Live • MY',
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: badgeColor,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 6),
-
-                                    // Live Big Metric Display
-                                    Row(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.baseline,
-                                      textBaseline: TextBaseline.alphabetic,
-                                      children: [
-                                        Text(
-                                          hasData
-                                              ? avg.toStringAsFixed(1)
-                                              : (isLoading ? '...' : '--.-'),
-                                          style: const TextStyle(
-                                            fontSize: 34,
-                                            fontWeight: FontWeight.w900,
-                                            color: Color(0xFF0B2E26),
-                                            letterSpacing: -1.0,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Text(
-                                          '/ 100 AVG',
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w700,
-                                            color: const Color(0xFF0B2E26)
-                                                .withValues(alpha: 0.45),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 16),
-
-                                    // 3 Liquid Glass Action Pills
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          child: _OverviewActionPill(
-                                            icon: Icons.speed_rounded,
-                                            label: 'Live Trip',
-                                            onTap: _openLiveSpeed,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: _OverviewActionPill(
-                                            icon: Icons.directions_bus_rounded,
-                                            label: 'Fleet',
-                                            onTap: () =>
-                                                _openPlateLookup('All'),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 16),
-
-                                    // Bottom 2-Column Live Mini Stats
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          child: _MiniMetricTile(
-                                            icon: Icons.verified_user_rounded,
-                                            iconColor: const Color(0xFF059669),
-                                            iconBg: const Color(0xFFD1FAE5),
-                                            label: hasData
-                                                ? '${summary.safeBuses} Safe • ${summary.flaggedBuses} Risk'
-                                                : 'Live Feeds',
-                                            value: hasData
-                                                ? '${summary.totalBuses} Buses'
-                                                : 'Loading...',
-                                          ),
-                                        ),
-                                        Container(
-                                          width: 1,
-                                          height: 34,
-                                          margin: const EdgeInsets.symmetric(
-                                            horizontal: 10,
-                                          ),
-                                          color: Colors.white.withValues(
-                                            alpha: 0.7,
-                                          ),
-                                        ),
-                                        const Expanded(
-                                          child: _MiniMetricTile(
-                                            icon: Icons.sensors_rounded,
-                                            iconColor: Color(0xFFD97706),
-                                            iconBg: Color(0xFFFEF3C7),
-                                            label: 'Telemetry',
-                                            value: 'Passenger GPS',
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              );
-                            },
-                          ),
-                        ),
-
-                        const SizedBox(height: 24),
-
-                        // 5. Liquid Glass Services Row with Custom Bus Illustrations
-                        const Text(
-                          'Services',
-                          style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF0B2E26),
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-
-                        KeyedSubtree(
-                          key: _servicesKey,
-                          child: Row(
-                            mainAxisAlignment:
-                                MainAxisAlignment.spaceEvenly, // <-- CHANGED
-                            children: [
-                              _IllustratedServiceTile(
-                                label: 'Express',
-                                illustration: const _ServiceIllustration(
-                                  type: _BusServiceArt.expressBus,
-                                ),
-                                onTap: () => _openPlateLookup('Express'),
-                              ),
-                              _IllustratedServiceTile(
-                                label: 'City Bus',
-                                illustration: const _ServiceIllustration(
-                                  type: _BusServiceArt.stageBus,
-                                ),
-                                onTap: () => _openPlateLookup('City Bus'),
-                              ),
-                              _IllustratedServiceTile(
-                                label: 'Speed',
-                                illustration: const _ServiceIllustration(
-                                  type: _BusServiceArt.speedRadar,
-                                ),
-                                onTap: _openLiveSpeed,
-                              ),
-                            ],
                           ),
                         ),
                       ],
@@ -1341,11 +1089,10 @@ class _HomeScreenState extends State<HomeScreen> {
     const items = [
       (icon: Icons.home_rounded, label: 'Home'),
       (icon: Icons.directions_bus_rounded, label: 'Buses'),
-      (icon: Icons.speed_rounded, label: 'Live Speed'),
       (icon: Icons.person_outline_rounded, label: 'Account'),
     ];
 
-    // Maps tab index 0..3 to Alignment.x (-1.0, -0.333, +0.333, +1.0)
+    // Maps tab index 0..2 to Alignment.x (-1.0, 0.0, +1.0)
     final double alignX = -1.0 + (_selectedTab * (2.0 / (items.length - 1)));
 
     return SafeArea(
@@ -1602,170 +1349,6 @@ class _LiquidGlassContainer extends StatelessWidget {
 // Dashboard Reusable Widgets
 // ============================================================================
 
-class _OverviewActionPill extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  const _OverviewActionPill({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return TactileTap(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 8),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              Colors.white.withValues(alpha: 0.85),
-              Colors.white.withValues(alpha: 0.55),
-            ],
-          ),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: Colors.white.withValues(alpha: 0.85),
-            width: 1.1,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: const Color(0xFF0B2E26).withValues(alpha: 0.05),
-              blurRadius: 10,
-              offset: const Offset(0, 3),
-            ),
-          ],
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 17, color: const Color(0xFF0B2E26)),
-            const SizedBox(width: 5),
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF0B2E26),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _MiniMetricTile extends StatelessWidget {
-  final IconData icon;
-  final Color iconColor;
-  final Color iconBg;
-  final String label;
-  final String value;
-
-  const _MiniMetricTile({
-    required this.icon,
-    required this.iconColor,
-    required this.iconBg,
-    required this.label,
-    required this.value,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Container(
-          width: 34,
-          height: 34,
-          decoration: BoxDecoration(
-            color: iconBg.withValues(alpha: 0.85),
-            borderRadius: BorderRadius.circular(11),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.8)),
-          ),
-          child: Icon(icon, size: 18, color: iconColor),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: const Color(0xFF0B2E26).withValues(alpha: 0.55),
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              Text(
-                value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w800,
-                  color: Color(0xFF0B2E26),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _IllustratedServiceTile extends StatelessWidget {
-  final String label;
-  final Widget illustration;
-  final VoidCallback onTap;
-
-  const _IllustratedServiceTile({
-    required this.label,
-    required this.illustration,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return TactileTap(
-      onTap: onTap,
-      child: Column(
-        children: [
-          _LiquidGlassContainer(
-            borderRadius: 22,
-            blur: 18,
-            opacity: 0.60,
-            padding: const EdgeInsets.all(8),
-            child: SizedBox(width: 58, height: 58, child: illustration),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            label,
-            style: const TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w700,
-              color: Color(0xFF0B2E26),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 // ============================================================================
 // Rich Custom Vector Illustrations (No Flat Icons Required)
 // ============================================================================
@@ -1984,258 +1567,6 @@ class _ExpressBusHeroPainter extends CustomPainter {
         ..strokeWidth = 2.4
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
-enum _BusServiceArt { expressBus, stageBus, speedRadar, safetyShield }
-
-/// Glossy multi-layered custom illustrations for the Services row
-class _ServiceIllustration extends StatelessWidget {
-  final _BusServiceArt type;
-
-  const _ServiceIllustration({required this.type});
-
-  @override
-  Widget build(BuildContext context) {
-    return CustomPaint(
-      painter: _ServiceArtPainter(type),
-      size: const Size(58, 58),
-    );
-  }
-}
-
-class _ServiceArtPainter extends CustomPainter {
-  final _BusServiceArt type;
-
-  _ServiceArtPainter(this.type);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    switch (type) {
-      case _BusServiceArt.expressBus:
-        _paintBus(
-          canvas,
-          size,
-          primary: const Color(0xFF0F766E),
-          accent: const Color(0xFF34D399),
-          isDoubleDeck: true,
-        );
-        break;
-      case _BusServiceArt.stageBus:
-        _paintBus(
-          canvas,
-          size,
-          primary: const Color(0xFFDC2626),
-          accent: const Color(0xFF2563EB),
-          isDoubleDeck: false,
-        );
-        break;
-      case _BusServiceArt.speedRadar:
-        _paintSpeedGauge(canvas, size);
-        break;
-      case _BusServiceArt.safetyShield:
-        _paintSafetyShield(canvas, size);
-        break;
-    }
-  }
-
-  void _paintBus(
-    Canvas canvas,
-    Size s, {
-    required Color primary,
-    required Color accent,
-    required bool isDoubleDeck,
-  }) {
-    final w = s.width;
-    final h = s.height;
-    canvas.drawOval(
-      Rect.fromCenter(
-        center: Offset(w * 0.5, h * 0.86),
-        width: w * 0.82,
-        height: h * 0.12,
-      ),
-      Paint()..color = Colors.black.withValues(alpha: 0.12),
-    );
-    final topY = isDoubleDeck ? h * 0.14 : h * 0.28;
-    final body = RRect.fromRectAndCorners(
-      Rect.fromLTWH(w * 0.08, topY, w * 0.84, h * 0.76 - topY),
-      topLeft: const Radius.circular(9),
-      topRight: const Radius.circular(13),
-      bottomLeft: const Radius.circular(6),
-      bottomRight: const Radius.circular(7),
-    );
-    canvas.drawRRect(
-      body,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Colors.white, primary.withValues(alpha: 0.14)],
-        ).createShader(body.outerRect),
-    );
-    canvas.drawRRect(
-      body,
-      Paint()
-        ..color = primary.withValues(alpha: 0.25)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2,
-    );
-    canvas.drawRRect(
-      RRect.fromRectAndCorners(
-        Rect.fromLTWH(w * 0.08, h * 0.60, w * 0.84, h * 0.16),
-        bottomLeft: const Radius.circular(6),
-        bottomRight: const Radius.circular(7),
-      ),
-      Paint()
-        ..shader = LinearGradient(colors: [primary, accent])
-            .createShader(Rect.fromLTWH(0, h * 0.60, w, h * 0.16)),
-    );
-    final winPaint = Paint()..color = const Color(0xFF0F2928);
-    if (isDoubleDeck) {
-      for (int i = 0; i < 3; i++) {
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromLTWH(w * (0.14 + i * 0.24), h * 0.22, w * 0.20, h * 0.14),
-            const Radius.circular(3),
-          ),
-          winPaint,
-        );
-      }
-    }
-    for (int i = 0; i < 3; i++) {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(w * (0.14 + i * 0.24), h * 0.41, w * 0.20, h * 0.16),
-          const Radius.circular(3),
-        ),
-        winPaint,
-      );
-    }
-    for (final cx in [w * 0.26, w * 0.74]) {
-      canvas.drawCircle(
-        Offset(cx, h * 0.78),
-        h * 0.095,
-        Paint()..color = const Color(0xFF1F2937),
-      );
-      canvas.drawCircle(
-        Offset(cx, h * 0.78),
-        h * 0.045,
-        Paint()..color = Colors.white,
-      );
-    }
-  }
-
-  void _paintSpeedGauge(Canvas canvas, Size s) {
-    final c = Offset(s.width / 2, s.height * 0.56);
-    final r = s.width * 0.40;
-    canvas.drawCircle(
-      c,
-      r + 3,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF1F6E5C), Color(0xFF0B2E26)],
-        ).createShader(Rect.fromCircle(center: c, radius: r + 3)),
-    );
-    canvas.drawCircle(c, r - 2, Paint()..color = Colors.white);
-    final arcRect = Rect.fromCircle(center: c, radius: r - 7);
-    canvas.drawArc(
-      arcRect,
-      math.pi * 0.85,
-      math.pi * 0.65,
-      false,
-      Paint()
-        ..color = const Color(0xFF10B981)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 5
-        ..strokeCap = StrokeCap.round,
-    );
-    canvas.drawArc(
-      arcRect,
-      math.pi * 1.55,
-      math.pi * 0.32,
-      false,
-      Paint()
-        ..color = const Color(0xFFF59E0B)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 5
-        ..strokeCap = StrokeCap.round,
-    );
-    canvas.drawArc(
-      arcRect,
-      math.pi * 1.92,
-      math.pi * 0.23,
-      false,
-      Paint()
-        ..color = const Color(0xFFEF4444)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 5
-        ..strokeCap = StrokeCap.round,
-    );
-    canvas.drawLine(
-      c,
-      Offset(c.dx + r * 0.55, c.dy - r * 0.42),
-      Paint()
-        ..color = const Color(0xFFEF4444)
-        ..strokeWidth = 3
-        ..strokeCap = StrokeCap.round,
-    );
-    canvas.drawCircle(c, 4.5, Paint()..color = const Color(0xFF0B2E26));
-  }
-
-  void _paintSafetyShield(Canvas canvas, Size s) {
-    final c = Offset(s.width / 2, s.height / 2);
-    final path = Path()
-      ..moveTo(c.dx, s.height * 0.10)
-      ..lineTo(s.width * 0.84, s.height * 0.23)
-      ..lineTo(s.width * 0.84, s.height * 0.52)
-      ..quadraticBezierTo(
-        s.width * 0.84,
-        s.height * 0.78,
-        c.dx,
-        s.height * 0.90,
-      )
-      ..quadraticBezierTo(
-        s.width * 0.16,
-        s.height * 0.78,
-        s.width * 0.16,
-        s.height * 0.52,
-      )
-      ..lineTo(s.width * 0.16, s.height * 0.23)
-      ..close();
-    canvas.drawPath(
-      path,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFFFBBF24), Color(0xFFD97706)],
-        ).createShader(Rect.fromLTWH(0, 0, s.width, s.height)),
-    );
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = Colors.white.withValues(alpha: 0.45)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2,
-    );
-    canvas.drawLine(
-      Offset(c.dx, s.height * 0.34),
-      Offset(c.dx, s.height * 0.57),
-      Paint()
-        ..color = Colors.white
-        ..strokeWidth = 4.2
-        ..strokeCap = StrokeCap.round,
-    );
-    canvas.drawCircle(
-      Offset(c.dx, s.height * 0.70),
-      2.6,
-      Paint()..color = Colors.white,
     );
   }
 
