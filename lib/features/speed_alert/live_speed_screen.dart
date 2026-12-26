@@ -246,6 +246,20 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
       if (!mounted || !widget.isActive) return;
       final now = DateTime.now();
 
+      // speeding in the first minutes only counts once the ride is 3 min + 1 km.
+      // checked every second (not on gps) so it works even if the bus stopped
+      final started = _tripStartedAt;
+      if (!_isDemoMode &&
+          !_rideCountsNow &&
+          _currentTripId != null &&
+          _violationsThisTrip > 0 &&
+          started != null &&
+          now.difference(started) >= const Duration(minutes: 3) &&
+          _complianceTracker.distanceKm >= 1) {
+        _rideCountsNow = true;
+        unawaited(_refreshLiveScore());
+      }
+
       var decayed = false;
       if (!_isDemoMode) {
         decayed = _gpsFilter.decayIfStationary(now);
@@ -914,16 +928,6 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
             now.difference(_lastProgressSyncAt!) >=
                 const Duration(seconds: 10))) {
       _lastProgressSyncAt = now;
-      // speeding in the first minutes only counts once the ride is 3 min + 1 km
-      final started = _tripStartedAt;
-      if (!_rideCountsNow &&
-          _violationsThisTrip > 0 &&
-          started != null &&
-          now.difference(started) >= const Duration(minutes: 3) &&
-          _complianceTracker.distanceKm >= 1) {
-        _rideCountsNow = true;
-        unawaited(_refreshLiveScore());
-      }
       _repository.updateTripProgress(
         _currentTripId!,
         location: GeoPoint(livePoint.latitude, livePoint.longitude),
@@ -1330,9 +1334,11 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                 runSpacing: 12,
                 alignment: WrapAlignment.center,
                 children: [
+                  _DemoChip(plate: 'PKV 2101'),
+                  _DemoChip(plate: 'PKV 2102'),
+                  _DemoChip(plate: 'PKV 2103'),
                   _DemoChip(plate: 'WXY 1234'),
-                  _DemoChip(plate: 'PNQ 5678'),
-                  _DemoChip(plate: 'JDT 9012'),
+                  _DemoChip(plate: 'WPE 7788'),
                 ],
               ),
             ],
