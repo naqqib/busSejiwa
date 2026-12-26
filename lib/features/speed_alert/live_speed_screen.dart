@@ -90,6 +90,9 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
 
   String? _currentTripId;
   int _violationsThisTrip = 0;
+  double? _liveScore; // bus score, updates during the ride
+  double? _startScore; // bus score when this ride started
+  bool _rideCountsNow = false; // ride passed 3 min + 1 km
   bool _isMapReady = false;
   bool _hasGpsFix = false;
   bool _receivedLiveStreamFix = false;
@@ -344,6 +347,7 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
       _complianceTracker.reset();
       _gpsFilter.reset();
       _overpassService.resetMatching(); // new trip, forget old road path
+      _loadStartScore(bus.id);
       _isOverspeedAlertActive = false;
       _recomputeResolvedLimit(bus.busType);
       unawaited(
@@ -361,6 +365,100 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
     if (!_isDemoMode && user != null && _currentTripId == null) {
       _currentTripId = await _repository.startTrip(bus.id, user.uid);
     }
+  }
+
+  // score at the start of the ride, so the sheet can show how much it dropped
+  void _loadStartScore(String busId) {
+    _liveScore = null;
+    _startScore = null;
+    _rideCountsNow = false;
+    FirestoreService().getRating(busId).then((r) {
+      if (!mounted || _activeBusId != busId) return;
+      setState(() {
+        _startScore = r?.score;
+        _liveScore = r?.score;
+      });
+    }).catchError((_) {});
+  }
+
+  // recalc the bus score with the ride so far (bus still moving)
+  Future<void> _refreshLiveScore() async {
+    final busId = _activeBusId;
+    final tripId = _currentTripId;
+    final started = _tripStartedAt;
+    final user = AuthService().currentUser;
+    if (_isDemoMode || busId == null || tripId == null || started == null ||
+        user == null) {
+      return;
+    }
+    try {
+      final r = await RatingService().refreshRatingLive(
+        busId: busId,
+        tripId: tripId,
+        userId: user.uid,
+        startedAt: started,
+        distanceKm: _complianceTracker.distanceKm,
+      );
+      if (!mounted || r.notRated || _activeBusId != busId) return;
+      setState(() => _liveScore = r.score);
+    } catch (e) {
+      debugPrint('live score failed: $e');
+    }
+  }
+
+  // passenger got off: save the trip and update the bus score right away
+  // (before this the trip only ended when the app closed or the bus changed)
+  Future<void> _endTrip() async {
+    final tripId = _currentTripId;
+    final busId = _activeBusId;
+    if (tripId == null || busId == null || _isDemoMode) return;
+    final pending = _complianceTracker.flush(DateTime.now());
+    if (pending != null) {
+      _logCompletedEpisode(pending, updateUi: false);
+    }
+    _currentTripId = null;
+    // same minimum as the rating (3 min and 1 km), shorter rides dont count
+    final rideTime = DateTime.now().difference(_tripStartedAt ?? DateTime.now());
+    final tooShort = rideTime < const Duration(minutes: 3) ||
+        _complianceTracker.distanceKm < 1;
+    try {
+      await _repository.completeTrip(
+        tripId,
+        distanceKm: _complianceTracker.distanceKm,
+        maxSpeedKmh: _complianceTracker.maxSpeedKmh,
+        violationCount: _complianceTracker.violationCount,
+        harshEventCount: _complianceTracker.harshEventCount,
+      );
+      final result = await RatingService().refreshRating(busId);
+      if (!mounted) return;
+      if (!result.notRated) setState(() => _liveScore = result.score);
+      final msg = tooShort || result.notRated
+          ? 'Trip saved, but too short to count (need 3 min and 1 km).'
+          : 'Trip saved. Bus score is now ${result.score.toStringAsFixed(0)}.';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Could not save trip: $e')));
+    }
+    _complianceTracker.reset();
+    if (mounted) {
+      setState(() {
+        _tripStartedAt = null;
+        _tripDuration = Duration.zero;
+        _violationsThisTrip = 0;
+        _isOverspeedAlertActive = false;
+      });
+    }
+    _feedbackService.stop();
+  }
+
+  // same bus, new ride
+  Future<void> _startNewTrip() async {
+    if (_isDemoMode || _currentTripId != null) return;
+    _activeBusId = null; // so _startTrip resets everything
+    await _startTrip();
+    if (mounted) setState(() {});
   }
 
   Future<void> _loadDestinationForBus(Bus bus) async {
@@ -816,6 +914,16 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
             now.difference(_lastProgressSyncAt!) >=
                 const Duration(seconds: 10))) {
       _lastProgressSyncAt = now;
+      // speeding in the first minutes only counts once the ride is 3 min + 1 km
+      final started = _tripStartedAt;
+      if (!_rideCountsNow &&
+          _violationsThisTrip > 0 &&
+          started != null &&
+          now.difference(started) >= const Duration(minutes: 3) &&
+          _complianceTracker.distanceKm >= 1) {
+        _rideCountsNow = true;
+        unawaited(_refreshLiveScore());
+      }
       _repository.updateTripProgress(
         _currentTripId!,
         location: GeoPoint(livePoint.latitude, livePoint.longitude),
@@ -921,6 +1029,8 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
     );
 
     await _repository.logViolation(violation);
+    // take marks off now, while the bus is still moving
+    if (updateUi) unawaited(_refreshLiveScore());
   }
 
   Future<LatLng> _resolveSimulationOrigin() async {
@@ -1510,9 +1620,10 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Padding(
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                  Padding(
                       padding: const EdgeInsets.only(left: 14, bottom: 12),
                       child: FloatingSpeedHud(
                         currentSpeedKmh: effectiveSpeedKmh,
@@ -1523,6 +1634,27 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                         onSpeedLimitTap: () => _showControlsSheet(context),
                       ),
                     ),
+                  const Spacer(),
+                  // end / start ride button (live gps only)
+                  if (!_isDemoMode &&
+                      ActiveBusSessionController.instance.activeBus != null)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 14, bottom: 12),
+                      child: _currentTripId != null
+                          ? FilledButton.icon(
+                              onPressed: _endTrip,
+                              style: FilledButton.styleFrom(
+                                  backgroundColor: const Color(0xFFDC2626)),
+                              icon: const Icon(Icons.stop_rounded),
+                              label: const Text('End trip'),
+                            )
+                          : FilledButton.icon(
+                              onPressed: _startNewTrip,
+                              icon: const Icon(Icons.play_arrow_rounded),
+                              label: const Text('Start trip'),
+                            ),
+                    ),
+                    ],
                   ),
                   LiveSpeedStatusSheet(
                     currentSpeedKmh: effectiveSpeedKmh,
@@ -1535,10 +1667,11 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                     maxSpeedKmh: effectiveMaxSpeed,
                     tripDuration: effectiveDuration,
                     violationsCount: effectiveViolationsCount,
-                    safetyScore: _isDemoMode ? _demoSession.liveScore : null,
+                    safetyScore:
+                        _isDemoMode ? _demoSession.liveScore : _liveScore,
                     baselineSafetyScore: _isDemoMode
                         ? _demoSession.initialBaselineScore
-                        : null,
+                        : _startScore,
                     gpsStatus: _gpsStatus,
                     latitude: effectiveLocation?.latitude,
                     longitude: effectiveLocation?.longitude,
