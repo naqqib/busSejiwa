@@ -6,6 +6,7 @@ import '../../../core/models/models.dart';
 import '../../../core/services/firestore_service.dart';
 import '../dashboard_service.dart';
 import '../theme/dashboard_theme.dart';
+import '../widgets/filter_box.dart';
 import '../widgets/severity_style.dart';
 import '../widgets/speed_limit_sign.dart';
 
@@ -51,7 +52,7 @@ class _ViolationsPageState extends State<ViolationsPage> {
   // filters
   _Range _range = _Range.last30;
   DateTimeRange? _custom;
-  final Set<Severity> _severities = {...Severity.values};
+  Severity? _severity; // null = all levels; picked by tapping a summary card
   String _search = '';
   String? _operatorId;
 
@@ -150,7 +151,8 @@ class _ViolationsPageState extends State<ViolationsPage> {
   String _plate(Violation v) => _buses[v.busId]?.plateNumber ?? v.busId;
   String _operatorName(Violation v) => _buses[v.busId]?.operatorName ?? '';
 
-  List<Violation> get _filtered {
+  /// every filter except the level, so the level cards can show their counts
+  List<Violation> get _filteredAllLevels {
     final q = _search.trim().toLowerCase();
     final list = _all.where((v) {
       final bus = _buses[v.busId];
@@ -161,7 +163,6 @@ class _ViolationsPageState extends State<ViolationsPage> {
       } else if (_operatorId != null && bus?.operatorId != _operatorId) {
         return false;
       }
-      if (!_severities.contains(v.severity)) return false;
       if (q.isNotEmpty) {
         final hit = _plate(v).toLowerCase().contains(q) ||
             v.busId.toLowerCase().contains(q) ||
@@ -242,48 +243,51 @@ class _ViolationsPageState extends State<ViolationsPage> {
             onChanged: (t) => _resetPage(() => _search = t),
           ),
         ),
-        DropdownButton<_Range>(
-          value: _range,
-          underline: const SizedBox(),
-          items: [
-            for (final r in _Range.values)
-              DropdownMenuItem(value: r, child: Text(_rangeLabels[r]!)),
-          ],
-          onChanged: (r) {
-            if (r != null) _changeRange(r);
-          },
+        if (widget.user.isAdmin)
+          FilterBox(
+            icon: Icons.business_outlined,
+            active: _operatorId != null,
+            child: DropdownButton<String?>(
+              value: operators.containsKey(_operatorId) ? _operatorId : null,
+              hint: const Text('All operators'),
+              underline: const SizedBox(),
+              isDense: true,
+              icon: const Icon(Icons.keyboard_arrow_down_rounded),
+              style: filterTextStyle(context),
+              items: [
+                const DropdownMenuItem<String?>(
+                  value: null,
+                  child: Text('All operators'),
+                ),
+                for (final e in operators.entries)
+                  DropdownMenuItem<String?>(
+                    value: e.key,
+                    child: Text(e.value.isEmpty ? e.key : e.value),
+                  ),
+              ],
+              onChanged: (v) => _resetPage(() => _operatorId = v),
+            ),
+          ),
+        FilterBox(
+          icon: Icons.calendar_today_outlined,
+          active: _range != _Range.last30,
+          child: DropdownButton<_Range>(
+            value: _range,
+            underline: const SizedBox(),
+            isDense: true,
+            icon: const Icon(Icons.keyboard_arrow_down_rounded),
+            style: filterTextStyle(context),
+            items: [
+              for (final r in _Range.values)
+                DropdownMenuItem(value: r, child: Text(_rangeLabels[r]!)),
+            ],
+            onChanged: (r) {
+              if (r != null) _changeRange(r);
+            },
+          ),
         ),
         if (_range == _Range.custom && _custom != null)
           Text('${_day(_custom!.start)} to ${_day(_custom!.end)}'),
-        for (final sev in Severity.values)
-          FilterChip(
-            avatar: CircleAvatar(radius: 4, backgroundColor: severityColor(sev)),
-            label: Text(severityLabel(sev)),
-            selected: _severities.contains(sev),
-            showCheckmark: false,
-            selectedColor: severityColor(sev).withValues(alpha: 0.15),
-            onSelected: (on) => _resetPage(() {
-              on ? _severities.add(sev) : _severities.remove(sev);
-            }),
-          ),
-        if (widget.user.isAdmin)
-          DropdownButton<String?>(
-            value: operators.containsKey(_operatorId) ? _operatorId : null,
-            hint: const Text('All operators'),
-            underline: const SizedBox(),
-            items: [
-              const DropdownMenuItem<String?>(
-                value: null,
-                child: Text('All operators'),
-              ),
-              for (final e in operators.entries)
-                DropdownMenuItem<String?>(
-                  value: e.key,
-                  child: Text(e.value.isEmpty ? e.key : e.value),
-                ),
-            ],
-            onChanged: (v) => _resetPage(() => _operatorId = v),
-          ),
         IconButton(
           tooltip: 'Refresh',
           icon: const Icon(Icons.refresh),
@@ -302,21 +306,36 @@ class _ViolationsPageState extends State<ViolationsPage> {
       return Center(child: Text('Could not load violations:\n$_error'));
     }
 
-    final rows = _filtered;
+    final allLevels = _filteredAllLevels;
+    final rows = _severity == null
+        ? allLevels
+        : allLevels.where((v) => v.severity == _severity).toList();
     final buses = rows.map((v) => v.busId).toSet().length;
 
+    // tap a level card to show only that level; tap it again, or tap
+    // "Speeding events", to show every level
     final summary = Wrap(
       spacing: 12,
       runSpacing: 10,
       children: [
-        _Stat(value: '${rows.length}', label: 'Speeding events', color: DashColors.green),
+        _Stat(value: '$buses', label: 'Buses Involved', color: DashColors.muted),
+        _Stat(
+          value: '${allLevels.length}',
+          label: 'Speeding events',
+          color: DashColors.green,
+          selected: _severity == null,
+          onTap: () => _resetPage(() => _severity = null),
+        ),
         for (final sev in Severity.values.reversed)
           _Stat(
-            value: '${rows.where((v) => v.severity == sev).length}',
+            value: '${allLevels.where((v) => v.severity == sev).length}',
             label: severityLabel(sev),
             color: severityColor(sev),
+            selected: _severity == sev,
+            onTap: () => _resetPage(
+              () => _severity = _severity == sev ? null : sev,
+            ),
           ),
-        _Stat(value: '$buses', label: 'Buses', color: DashColors.muted),
       ],
     );
 
@@ -455,7 +474,13 @@ class _ViolationsPageState extends State<ViolationsPage> {
 
   DataColumn _col(String label, int index) {
     return DataColumn(
-      label: Text(label),
+      label: Text(
+        label,
+        style: const TextStyle(
+          fontWeight: FontWeight.w700,
+          color: DashColors.ink,
+        ),
+      ),
       onSort: (i, asc) => setState(() {
         _sortColumn = _keys[i];
         _ascending = asc;
@@ -624,21 +649,35 @@ class _ViolationDialog extends StatelessWidget {
   }
 }
 
-/// small summary box at the top
+/// small summary box at the top. With [onTap] it works as a filter, and
+/// [selected] draws an outline in its colour.
 class _Stat extends StatelessWidget {
-  const _Stat({required this.value, required this.label, required this.color});
+  const _Stat({
+    required this.value,
+    required this.label,
+    required this.color,
+    this.selected = false,
+    this.onTap,
+  });
   final String value;
   final String label;
   final Color color;
+  final bool selected;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final box = AnimatedContainer(
+      duration: const Duration(milliseconds: 150),
       width: 150,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.08),
+        color: color.withValues(alpha: selected ? 0.16 : 0.08),
         borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: selected ? color : Colors.transparent,
+          width: 1.5,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -647,6 +686,18 @@ class _Stat extends StatelessWidget {
           Text(label,
               style: const TextStyle(fontSize: 12, color: DashColors.muted)),
         ],
+      ),
+    );
+    if (onTap == null) return box;
+    return Tooltip(
+      message: selected ? 'Showing $label' : 'Show $label',
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12),
+          child: box,
+        ),
       ),
     );
   }

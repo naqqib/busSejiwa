@@ -39,9 +39,18 @@ class ReportLoader {
     final ratingList = await _db.getAllRatings();
     final ratings = {for (final r in ratingList) r.busId: r};
 
+    // every bus, used or not (a bus nobody has ridden is "Not rated yet")
+    final allBuses = await _service.streamAllBuses().first;
+    for (final b in allBuses) {
+      _buses[b.id] = b;
+      _lookedUp.add(b.id);
+    }
     final ids = <String>{
+      ...allBuses.map((b) => b.id),
       ...violations.map((v) => v.busId),
-      ...ratings.keys,
+      ...ratings.entries
+          .where((e) => e.value.tripsCounted > 0)
+          .map((e) => e.key),
     }..removeWhere((id) => id.isEmpty);
 
     final missing = ids.where((id) => !_lookedUp.contains(id)).toList();
@@ -63,7 +72,8 @@ class ReportLoader {
           BusReport(
             busId: id,
             bus: _buses[id],
-            rating: ratings[id],
+            // a rating with no rides yet counts as not rated
+            rating: (ratings[id]?.tripsCounted ?? 0) > 0 ? ratings[id] : null,
             violations: byBus[id] ?? const [],
           ),
       ],

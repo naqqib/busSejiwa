@@ -1,15 +1,14 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/models.dart';
 import '../../core/services/auth_service.dart';
 import '../../core/services/firestore_service.dart';
 import '../../core/utils/live_trips.dart';
-import '../rating/bus_safety_page.dart';
+import '../rating/rating_config.dart';
 import '../rating/rating_service.dart';
-import 'coaching/coaching_page.dart';
 import 'dashboard_service.dart';
 import 'export/export_page.dart';
 import 'live_monitoring/live_monitoring_page.dart';
@@ -33,36 +32,14 @@ class _DashboardPageState extends State<DashboardPage> {
   int _index = 0;
 
   List<_Section> get _sections => [
-    const _Section(
-      'Overview',
-      Icons.space_dashboard_outlined,
-      'Live map of buses with a passenger on board, plus today\'s numbers.',
-    ),
-    const _Section(
-      'Violations',
-      Icons.warning_amber_rounded,
-      'Every speeding event recorded by passengers.',
-    ),
-    const _Section(
-      'Bus Safety',
-      Icons.shield_outlined,
-      'Safety score of each bus (100 = never speeds). Worst buses first.',
-    ),
-    const _Section(
-      'Coaching reports',
-      Icons.school_outlined,
-      'What each bus did wrong and what to tell the driver.',
-    ),
-    const _Section(
-      'Bus list',
-      Icons.directions_bus_outlined,
-      'Every bus in the dataset, with its QR.',
-    ),
-    const _Section(
-      'Export',
-      Icons.download_outlined,
-      'Download a compliance summary as CSV or PDF.',
-    ),
+    const _Section('Overview', Icons.space_dashboard_outlined,
+        'Live map of buses with a passenger on board, plus today\'s numbers.'),
+    const _Section('Violations', Icons.warning_amber_rounded,
+        'Every speeding event recorded by passengers.'),
+    const _Section('Buses', Icons.directions_bus_outlined,
+        'Every bus with its safety score. Tap a bus for its coaching report and profile.'),
+    const _Section('Export', Icons.download_outlined,
+        'Download the fleet compliance summary as a PDF.'),
     if (widget.user.isAdmin)
       const _Section(
         'Broadcast',
@@ -186,12 +163,8 @@ class _DashboardPageState extends State<DashboardPage> {
       case 1:
         return ViolationsPage(user: widget.user);
       case 2:
-        return BusSafetyPage(user: widget.user);
-      case 3:
-        return CoachingPage(user: widget.user);
-      case 4:
         return BusListPage(user: widget.user);
-      case 5:
+      case 3:
         return ExportPage(user: widget.user);
       default:
         return _BroadcastPage(user: widget.user);
@@ -603,9 +576,17 @@ class _OverviewPageState extends State<_OverviewPage> {
   late final Stream<List<Trip>> _trips = FirestoreService().streamActiveTrips();
   late final Stream<List<Bus>> _buses = _service.streamAllBuses();
   late final Stream<List<Rating>> _ratings = RatingService().streamAllRatings();
-  late final Stream<int> _alertsToday = _service.violationsTodayCount();
-  late final Stream<List<Violation>> _impossible = RatingService()
-      .streamImpossibleSpeeds();
+
+  /// speeding events since midnight (local time), for the Today card
+  late final Stream<List<Violation>> _todayViolations = () {
+    final now = DateTime.now();
+    final midnight = DateTime(now.year, now.month, now.day);
+    return FirebaseFirestore.instance
+        .collection('violations')
+        .where('timestamp', isGreaterThanOrEqualTo: Timestamp.fromDate(midnight))
+        .snapshots()
+        .map((s) => s.docs.map(Violation.fromDoc).toList());
+  }();
   Timer? _tick;
 
   @override
@@ -656,37 +637,35 @@ class _OverviewPageState extends State<_OverviewPage> {
         stream: _trips,
         builder: (_, tripSnap) => StreamBuilder<List<Rating>>(
           stream: _ratings,
-          builder: (_, rSnap) => StreamBuilder<int>(
-            stream: _alertsToday,
-            builder: (_, aSnap) => StreamBuilder<List<Violation>>(
-              stream: _impossible,
-              builder: (_, iSnap) {
+          builder: (_, rSnap) => StreamBuilder<List<Violation>>(
+            stream: _todayViolations,
+            builder: (_, vSnap) {
                 final allBuses = (busSnap.data ?? const <Bus>[])
                     .where(_canSee)
                     .toList();
                 final ids = {for (final b in allBuses) b.id};
                 final live = LiveTrips.byBus(tripSnap.data ?? const [])
                   ..removeWhere((id, _) => !ids.contains(id));
-                final rated =
-                    (rSnap.data ?? const <Rating>[])
-                        .where(
-                          (r) => ids.contains(r.busId) && r.tripsCounted > 0,
-                        )
-                        .toList()
-                      ..sort((a, b) => a.score.compareTo(b.score));
-                // "in use" = a passenger already rode it (rated) or is on it now
-                final ratedIds = {for (final r in rated) r.busId};
-                final buses = allBuses
-                    .where(
-                      (b) => ratedIds.contains(b.id) || live.containsKey(b.id),
-                    )
-                    .toList();
+                final rated = (rSnap.data ?? const <Rating>[])
+                    .where((r) => ids.contains(r.busId) && r.tripsCounted > 0)
+                    .toList()
+                  ..sort((a, b) => a.score.compareTo(b.score));
 
-                final safe = rated.where((r) => r.score >= 80).length;
-                final some = rated
-                    .where((r) => r.score >= 60 && r.score < 80)
-                    .length;
-                final risky = rated.where((r) => r.score < 60).length;
+                // buses that sped today: real speeds only (over the max is a
+                // GPS mistake, not counted), checked again against midnight so
+                // the card resets at 12am even if the page stays open
+                final now = DateTime.now();
+                final midnight = DateTime(now.year, now.month, now.day);
+                final maxReal = RatingConfig.standard.maxRealSpeedKmh;
+                final todayEvents = vSnap.data
+                    ?.where((v) =>
+                        ids.contains(v.busId) &&
+                        !v.timestamp.isBefore(midnight) &&
+                        v.speedKmh <= maxReal)
+                    .toList();
+                final speedingToday =
+                    todayEvents?.map((v) => v.busId).toSet().length;
+
                 final avg = rated.isEmpty
                     ? null
                     : rated.fold<double>(0, (a, r) => a + r.score) /
@@ -696,16 +675,18 @@ class _OverviewPageState extends State<_OverviewPage> {
                   builder: (context, c) {
                     final wide = c.maxWidth >= 900;
                     final cards = [
-                      _LiveCard(buses: buses, live: live, onOpen: null),
+                      _LiveCard(
+                        live: live,
+                        onOpen: null,
+                      ),
                       _ScoreCard(
                         avg: avg,
                         rated: rated,
                         onOpen: () => widget.onOpen(2),
                       ),
                       _TodayCard(
-                        alerts: aSnap.data,
-                        risky: risky,
-                        gpsToCheck: iSnap.data?.length,
+                        buses: speedingToday,
+                        events: todayEvents?.length,
                         onOpen: () => widget.onOpen(1),
                       ),
                     ];
@@ -779,51 +760,6 @@ class _OverviewPageState extends State<_OverviewPage> {
                               ],
                             ),
                           const SizedBox(height: 22),
-                          // score pills
-                          Text(
-                            'Bus safety at a glance',
-                            style: dashDisplay(size: 15),
-                          ),
-                          const SizedBox(height: 10),
-                          Wrap(
-                            spacing: 12,
-                            runSpacing: 12,
-                            children: [
-                              _StatusPill(
-                                count: safe,
-                                total: buses.length,
-                                label: 'Safe · 80+',
-                                icon: Icons.check_rounded,
-                                color: DashColors.emerald,
-                                onTap: () => widget.onOpen(2),
-                              ),
-                              _StatusPill(
-                                count: some,
-                                total: buses.length,
-                                label: 'Caution · 60-79',
-                                icon: Icons.trending_up_rounded,
-                                color: DashColors.amber,
-                                onTap: () => widget.onOpen(2),
-                              ),
-                              _StatusPill(
-                                count: risky,
-                                total: buses.length,
-                                label: 'Speeding · under 60',
-                                icon: Icons.close_rounded,
-                                color: DashColors.red,
-                                onTap: () => widget.onOpen(2),
-                              ),
-                              _StatusPill(
-                                count: allBuses.length,
-                                total: null,
-                                label: 'All buses · see Bus list',
-                                icon: Icons.qr_code_2_rounded,
-                                color: DashColors.muted,
-                                onTap: () => widget.onOpen(4),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 22),
                           // live map + fleet status + alerts
                           SizedBox(
                             height: 640,
@@ -834,8 +770,7 @@ class _OverviewPageState extends State<_OverviewPage> {
                     );
                   },
                 );
-              },
-            ),
+            },
           ),
         ),
       ),
@@ -935,8 +870,7 @@ class _BigNumber extends StatelessWidget {
 
 /// Live buses: big number + one dot per bus (green = passenger on board).
 class _LiveCard extends StatelessWidget {
-  const _LiveCard({required this.buses, required this.live, this.onOpen});
-  final List<Bus> buses;
+  const _LiveCard({required this.live, this.onOpen});
   final Map<String, Trip> live;
   final VoidCallback? onOpen;
 
@@ -957,29 +891,9 @@ class _LiveCard extends StatelessWidget {
               caption: 'with a passenger on board now',
             ),
           ),
-          SizedBox(
-            width: 130,
-            child: Wrap(
-              spacing: 4,
-              runSpacing: 4,
-              alignment: WrapAlignment.end,
-              children: [
-                for (final b in buses.take(24))
-                  Tooltip(
-                    message: b.plateNumber,
-                    child: Container(
-                      width: 10,
-                      height: 10,
-                      decoration: BoxDecoration(
-                        color: live.containsKey(b.id)
-                            ? DashColors.emerald
-                            : DashColors.line,
-                        borderRadius: BorderRadius.circular(3),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+          _CardBadge(
+            icon: Icons.directions_bus_filled_rounded,
+            color: live.isEmpty ? DashColors.muted : DashColors.emerald,
           ),
         ],
       ),
@@ -987,7 +901,7 @@ class _LiveCard extends StatelessWidget {
   }
 }
 
-/// Fleet score: average + a mini bar for each rated bus.
+/// Fleet score: average, with a shield icon coloured by the score band.
 class _ScoreCard extends StatelessWidget {
   const _ScoreCard({required this.avg, required this.rated, this.onOpen});
   final double? avg;
@@ -1011,32 +925,21 @@ class _ScoreCard extends StatelessWidget {
         children: [
           Expanded(
             child: _BigNumber(
-              value: avg == null ? 'N/A' : avg!.toStringAsFixed(0),
+              value: avg == null ? 'Not rated yet' : avg!.toStringAsFixed(1),
               caption: rated.isEmpty
                   ? 'no rated buses yet'
                   : 'average of ${rated.length} rated bus(es)',
             ),
           ),
-          SizedBox(
-            height: 40,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                for (final r in rated.take(10))
-                  Tooltip(
-                    message: r.score.toStringAsFixed(0),
-                    child: Container(
-                      width: 7,
-                      height: 6 + 34 * (r.score.clamp(0, 100) / 100),
-                      margin: const EdgeInsets.only(left: 4),
-                      decoration: BoxDecoration(
-                        color: _band(r.score),
-                        borderRadius: BorderRadius.circular(3),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+          _CardBadge(
+            icon: avg == null
+                ? Icons.shield_outlined
+                : avg! >= 80
+                    ? Icons.verified_user_rounded
+                    : avg! >= 60
+                        ? Icons.gpp_maybe_rounded
+                        : Icons.gpp_bad_rounded,
+            color: avg == null ? DashColors.muted : _band(avg!),
           ),
         ],
       ),
@@ -1044,66 +947,40 @@ class _ScoreCard extends StatelessWidget {
   }
 }
 
-/// Today: three small numbers with coloured dots.
+/// Today: how many different buses were caught speeding since midnight.
 class _TodayCard extends StatelessWidget {
-  const _TodayCard({
-    required this.alerts,
-    required this.risky,
-    required this.gpsToCheck,
-    this.onOpen,
-  });
+  const _TodayCard({required this.buses, required this.events, this.onOpen});
 
-  final int? alerts;
-  final int risky;
-  final int? gpsToCheck;
+  final int? buses; // null while loading
+  final int? events;
   final VoidCallback? onOpen;
-
-  Widget _stat(String value, String label, Color dot) => Expanded(
-    child: Column(
-      children: [
-        Text(value, style: dashDisplay(size: 22, weight: FontWeight.w600)),
-        const SizedBox(height: 4),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          decoration: BoxDecoration(
-            color: dot.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(99),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              CircleAvatar(radius: 3, backgroundColor: dot),
-              const SizedBox(width: 4),
-              Text(
-                label,
-                style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    ),
-  );
 
   @override
   Widget build(BuildContext context) {
+    final n = buses;
+    final caption = n == null
+        ? 'loading…'
+        : n == 0
+            ? 'no bus caught speeding today'
+            : '${n == 1 ? 'bus' : 'buses'} caught speeding today · '
+                '${events ?? 0} ${events == 1 ? 'event' : 'events'}';
     return _CardShell(
       icon: Icons.bolt_rounded,
       iconColor: DashColors.amber,
       title: 'Today',
-      link: 'See alerts',
+      link: 'See violations',
       onOpen: onOpen,
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          _stat(alerts == null ? '…' : '$alerts', 'Speeding', DashColors.amber),
-          _stat('$risky', 'Speeding', DashColors.red),
-          _stat(
-            gpsToCheck == null ? '…' : '$gpsToCheck',
-            'GPS to check',
-            DashColors.muted,
+          Expanded(
+            child: _BigNumber(value: n == null ? '…' : '$n', caption: caption),
+          ),
+          _CardBadge(
+            icon: n != null && n > 0
+                ? Icons.speed_rounded
+                : Icons.check_circle_outline_rounded,
+            color: n != null && n > 0 ? DashColors.red : DashColors.emerald,
           ),
         ],
       ),
@@ -1111,78 +988,22 @@ class _TodayCard extends StatelessWidget {
   }
 }
 
-/// Tinted pill like the reference's assignment row: icon, count/total,
-/// label, chevron.
-class _StatusPill extends StatelessWidget {
-  const _StatusPill({
-    required this.count,
-    required this.total,
-    required this.label,
-    required this.icon,
-    required this.color,
-    required this.onTap,
-  });
-
-  final int count;
-  final int? total; // null = just show the count
-  final String label;
+/// Big icon in a soft tinted circle, bottom right of a summary card.
+class _CardBadge extends StatelessWidget {
+  const _CardBadge({required this.icon, required this.color});
   final IconData icon;
   final Color color;
-  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(14),
-      onTap: onTap,
-      child: Container(
-        width: 240,
-        padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.07),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 30,
-              height: 30,
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                shape: BoxShape.circle,
-              ),
-              child: Icon(icon, size: 16, color: color),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    total == null ? '$count' : '$count/$total',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 14,
-                    ),
-                  ),
-                  Text(
-                    label,
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      color: DashColors.muted,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const Icon(
-              Icons.chevron_right_rounded,
-              size: 18,
-              color: DashColors.muted,
-            ),
-          ],
-        ),
+    return Container(
+      width: 52,
+      height: 52,
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        shape: BoxShape.circle,
       ),
+      child: Icon(icon, size: 28, color: color),
     );
   }
 }

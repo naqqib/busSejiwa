@@ -2,15 +2,18 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/models.dart';
 import '../coaching/coaching_report.dart';
-import 'csv_export.dart';
+import '../theme/dashboard_theme.dart';
+import '../widgets/filter_box.dart';
 import 'export_format.dart';
 import 'file_download.dart';
 import 'pdf_reports.dart';
 import 'report_loader.dart';
 
-/// Compliance Export (proposal 5.1): download violation logs and summaries
-/// as CSV, and the compliance summary / one-bus coaching report as PDF.
-/// Contains buses and operators only, no driver names.
+/// Compliance Export (proposal 5.1, "export compliance summaries"): one PDF
+/// for the whole fleet with an overview, the operator ranking, every bus and
+/// the buses that need attention (the operator ranking only when the report
+/// covers more than one operator). Coaching PDFs for one bus are downloaded
+/// from the Buses page. Buses and operators only, no driver names.
 class ExportPage extends StatefulWidget {
   const ExportPage({super.key, required this.user});
   final AppUser user;
@@ -29,7 +32,6 @@ class _ExportPageState extends State<ExportPage> {
 
   int _days = 30;
   String? _operatorId; // admin only
-  String? _busId; // for the one-bus PDF
 
   @override
   void initState() {
@@ -60,8 +62,7 @@ class _ExportPageState extends State<ExportPage> {
 
   // ---------------------------------------------------------------- data
 
-  List<BusReport> get _scoped {
-    final data = _data;
+  List<BusReport> _scope(ReportData? data) {
     if (data == null) return const [];
     return data.reports.where((r) {
       final bus = r.bus;
@@ -73,31 +74,45 @@ class _ExportPageState extends State<ExportPage> {
     }).toList();
   }
 
-  String _scopeLabel(List<BusReport> scoped) {
-    String nameOf(String id) {
-      for (final r in _data?.reports ?? const <BusReport>[]) {
-        if (r.bus?.operatorId == id && (r.bus?.operatorName ?? '').isNotEmpty) {
-          return r.bus!.operatorName;
-        }
+  String _operatorName(String id) {
+    for (final r in _data?.reports ?? const <BusReport>[]) {
+      if (r.bus?.operatorId == id && (r.bus?.operatorName ?? '').isNotEmpty) {
+        return r.bus!.operatorName;
       }
-      return id;
     }
+    return id;
+  }
 
-    if (!widget.user.isAdmin) return nameOf(widget.user.operatorId ?? '');
-    if (_operatorId != null) return nameOf(_operatorId!);
+  String get _scopeLabel {
+    if (!widget.user.isAdmin) return _operatorName(widget.user.operatorId ?? '');
+    if (_operatorId != null) return _operatorName(_operatorId!);
     return 'All operators';
   }
 
-  String _fileName(String kind, String ext) =>
-      'bussejiwa_${kind}_${dateStamp(DateTime.now())}_${_days}d.$ext';
-
-  Future<void> _run(String what, Future<String> Function() job) async {
+  /// Reads the database again right before building the PDF, so it never
+  /// misses events recorded after this page was opened.
+  Future<void> _download() async {
     setState(() => _busy = true);
     try {
-      final name = await job();
+      final data = await _loader.load(days: _days);
+      if (mounted) setState(() => _data = data);
+      final reports = _scope(data);
+      final bytes = await PdfReports.complianceSummary(
+        reports: reports,
+        days: _days,
+        generatedAt: DateTime.now(),
+        scopeLabel: _scopeLabel,
+      );
+      final name =
+          'bussejiwa_compliance_summary_${dateStamp(DateTime.now())}_${_days}d.pdf';
+      await downloadFile(
+        filename: name,
+        bytes: bytes,
+        mimeType: 'application/pdf',
+      );
       if (!mounted) return;
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('$what saved as $name')));
+          .showSnackBar(SnackBar(content: Text('Saved $name')));
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -105,26 +120,6 @@ class _ExportPageState extends State<ExportPage> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-  }
-
-  Future<String> _saveCsv(String kind, String csv) async {
-    final name = _fileName(kind, 'csv');
-    await downloadFile(
-      filename: name,
-      bytes: csvBytes(csv),
-      mimeType: 'text/csv;charset=utf-8',
-    );
-    return name;
-  }
-
-  Future<String> _savePdf(String kind, List<int> bytes) async {
-    final name = _fileName(kind, 'pdf');
-    await downloadFile(
-      filename: name,
-      bytes: bytes,
-      mimeType: 'application/pdf',
-    );
-    return name;
   }
 
   // --------------------------------------------------------------- build
@@ -137,95 +132,116 @@ class _ExportPageState extends State<ExportPage> {
     }
 
     final data = _data!;
-    final scoped = _scoped;
-    final eventCount = scoped.fold<int>(0, (a, r) => a + r.total);
-    final operatorCount = summarizeOperators(scoped).length;
-    final sortedByPlate = [...scoped]..sort((a, b) => a.plate.compareTo(b.plate));
-    final selectedId = sortedByPlate.any((r) => r.busId == _busId)
-        ? _busId
-        : (sortedByPlate.isEmpty ? null : sortedByPlate.first.busId);
-    BusReport? selected;
-    for (final r in sortedByPlate) {
-      if (r.busId == selectedId) selected = r;
-    }
-    final hasData = scoped.isNotEmpty && !_busy;
+    final scoped = _scope(data);
+    final events = scoped.fold<int>(0, (a, r) => a + r.total);
+    final rated = scoped.where((r) => r.rating != null).length;
+    final operators = summarizeOperators(scoped).length;
+    // a ranking needs at least two operators
+    final multiOperator = operators > 1;
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
       children: [
         _buildControls(),
-        const SizedBox(height: 8),
-        Text(
-          '${scoped.length} bus(es), $operatorCount operator(s), '
-          '$eventCount speeding event(s) in the last $_days days. '
-          'Generated ${dateTimeStamp(data.generatedAt)}.',
-        ),
-        if (data.truncated)
-          const Text(
-            'The event limit (2000) was reached, so the oldest events in this '
-            'period are not included.',
+        const SizedBox(height: 16),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: DashColors.greenTint,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Icon(Icons.picture_as_pdf_outlined,
+                          color: DashColors.green),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Compliance summary',
+                              style: dashDisplay(size: 18)),
+                          const SizedBox(height: 2),
+                          Text(
+                            '$_scopeLabel · last $_days days',
+                            style: const TextStyle(
+                                color: DashColors.muted, fontSize: 13),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    FilledButton.icon(
+                      onPressed: _busy || scoped.isEmpty ? null : _download,
+                      icon: _busy
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.download),
+                      label: Text(_busy ? 'Preparing…' : 'Download PDF'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    _Fact(value: '${scoped.length}', label: 'buses'),
+                    _Fact(value: '$rated', label: 'rated'),
+                    if (multiOperator)
+                      _Fact(value: '$operators', label: 'operators'),
+                    _Fact(value: '$events', label: 'speeding events'),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                const Text('The PDF contains',
+                    style: TextStyle(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                const _Point(
+                    'Headline figures, buses by safety score and speeding events by level'),
+                const _Point(
+                    'Buses that need attention (score under 60 or a critical event), with advice'),
+                if (multiOperator)
+                  const _Point(
+                      'Operator ranking, highest average safety score first'),
+                const _Point('Every bus, including buses marked "Not rated yet"'),
+                const _Point('A short guide on how to read the scores and levels'),
+                const SizedBox(height: 14),
+                Text(
+                  multiOperator
+                      ? 'Covers buses and operators, not individual drivers. '
+                          'A coaching PDF for one bus is on the Buses page (tap a bus).'
+                      : 'One operator, so there is no operator ranking. Covers buses, '
+                          'not individual drivers. A coaching PDF for one bus is on the '
+                          'Buses page (tap a bus).',
+                  style: const TextStyle(color: DashColors.muted, fontSize: 12.5),
+                ),
+                if (data.truncated)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 6),
+                    child: Text(
+                      'More than 2000 events in this period: the oldest are left out.',
+                      style: TextStyle(color: DashColors.orange, fontSize: 12.5),
+                    ),
+                  ),
+              ],
+            ),
           ),
-        const SizedBox(height: 4),
-        Text(
-          'Exports describe buses and operators, not individual drivers.',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        const SizedBox(height: 16),
-        _section(
-          'CSV (opens in Excel or Google Sheets)',
-          [
-            _action(
-              'Violation log',
-              'Every event: time, bus, road, speed, limit, excess, severity, '
-                  'location.',
-              hasData && eventCount > 0,
-              () => _run('Violation log', () async {
-                return _saveCsv('violations', violationLogCsv(scoped));
-              }),
-            ),
-            _action(
-              'Bus summary',
-              'One row per bus: score, tier, event counts, average and worst '
-                  'excess.',
-              hasData,
-              () => _run('Bus summary', () async {
-                return _saveCsv('bus_summary', busSummaryCsv(scoped, _days));
-              }),
-            ),
-            _action(
-              'Operator summary',
-              'One row per operator: average score, events, severity counts.',
-              hasData,
-              () => _run('Operator summary', () async {
-                return _saveCsv(
-                  'operator_summary',
-                  operatorSummaryCsv(scoped, _days),
-                );
-              }),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        _section(
-          'PDF reports',
-          [
-            _action(
-              'Compliance summary',
-              'Overview, operator ranking, all buses and the buses that need '
-                  'attention.',
-              hasData,
-              () => _run('Compliance summary', () async {
-                final bytes = await PdfReports.complianceSummary(
-                  reports: scoped,
-                  days: _days,
-                  generatedAt: DateTime.now(),
-                  scopeLabel: _scopeLabel(scoped),
-                );
-                return _savePdf('compliance_summary', bytes);
-              }),
-            ),
-            _busPdfAction(sortedByPlate, selectedId, selected, hasData),
-          ],
         ),
       ],
     );
@@ -240,158 +256,113 @@ class _ExportPageState extends State<ExportPage> {
       }
     }
     return Wrap(
-      spacing: 12,
-      runSpacing: 8,
+      spacing: 10,
+      runSpacing: 10,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Text('Compliance Export',
-            style: Theme.of(context).textTheme.titleLarge),
-        DropdownButton<int>(
-          value: _days,
-          items: const [
-            DropdownMenuItem(value: 7, child: Text('Last 7 days')),
-            DropdownMenuItem(value: 30, child: Text('Last 30 days')),
-            DropdownMenuItem(value: 90, child: Text('Last 90 days')),
-          ],
-          onChanged: (d) {
-            if (d == null) return;
-            _days = d;
-            _load();
-          },
-        ),
         if (widget.user.isAdmin)
-          DropdownButton<String?>(
-            value: operators.containsKey(_operatorId) ? _operatorId : null,
-            items: [
-              const DropdownMenuItem<String?>(
-                value: null,
-                child: Text('All operators'),
-              ),
-              for (final e in operators.entries)
-                DropdownMenuItem<String?>(
-                  value: e.key,
-                  child: Text(e.value.isEmpty ? e.key : e.value),
+          FilterBox(
+            icon: Icons.business_outlined,
+            active: _operatorId != null,
+            child: DropdownButton<String?>(
+              value: operators.containsKey(_operatorId) ? _operatorId : null,
+              hint: const Text('All operators'),
+              underline: const SizedBox(),
+              isDense: true,
+              icon: const Icon(Icons.keyboard_arrow_down_rounded),
+              style: filterTextStyle(context),
+              items: [
+                const DropdownMenuItem<String?>(
+                  value: null,
+                  child: Text('All operators'),
                 ),
-            ],
-            onChanged: (v) => setState(() {
-              _operatorId = v;
-              _busId = null;
-            }),
+                for (final e in operators.entries)
+                  DropdownMenuItem<String?>(
+                    value: e.key,
+                    child: Text(e.value.isEmpty ? e.key : e.value),
+                  ),
+              ],
+              onChanged: _busy ? null : (v) => setState(() => _operatorId = v),
+            ),
           ),
+        FilterBox(
+          icon: Icons.calendar_today_outlined,
+          active: _days != 30,
+          child: DropdownButton<int>(
+            value: _days,
+            underline: const SizedBox(),
+            isDense: true,
+            icon: const Icon(Icons.keyboard_arrow_down_rounded),
+            style: filterTextStyle(context),
+            items: const [
+              DropdownMenuItem(value: 7, child: Text('Last 7 days')),
+              DropdownMenuItem(value: 30, child: Text('Last 30 days')),
+              DropdownMenuItem(value: 90, child: Text('Last 90 days')),
+            ],
+            onChanged: _busy
+                ? null
+                : (d) {
+                    if (d == null) return;
+                    _days = d;
+                    _load();
+                  },
+          ),
+        ),
         IconButton(
-          tooltip: 'Reload from database',
+          tooltip: 'Refresh',
           icon: const Icon(Icons.refresh),
           onPressed: _busy ? null : _load,
         ),
       ],
     );
   }
+}
 
-  Widget _section(String title, List<Widget> children) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(title, style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            ...children,
-          ],
-        ),
+class _Fact extends StatelessWidget {
+  const _Fact({required this.value, required this.label});
+  final String value;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: DashColors.paper,
+        borderRadius: BorderRadius.circular(10),
       ),
-    );
-  }
-
-  Widget _action(
-    String title,
-    String description,
-    bool enabled,
-    VoidCallback onPressed,
-  ) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title,
-                    style: const TextStyle(fontWeight: FontWeight.w600)),
-                Text(description),
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          FilledButton.icon(
-            onPressed: enabled ? onPressed : null,
-            icon: const Icon(Icons.download),
-            label: const Text('Download'),
-          ),
+          Text(value, style: dashDisplay(size: 18)),
+          const SizedBox(width: 6),
+          Text(label,
+              style: const TextStyle(color: DashColors.muted, fontSize: 13)),
         ],
       ),
     );
   }
+}
 
-  Widget _busPdfAction(
-    List<BusReport> buses,
-    String? selectedId,
-    BusReport? selected,
-    bool hasData,
-  ) {
+class _Point extends StatelessWidget {
+  const _Point(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Coaching report (one bus)',
-                    style: TextStyle(fontWeight: FontWeight.w600)),
-                const Text(
-                  'Score, severity, what costs points, when and where, and '
-                  'recommendations.',
-                ),
-                const SizedBox(height: 6),
-                if (buses.isNotEmpty)
-                  DropdownButton<String>(
-                    value: selectedId,
-                    items: [
-                      for (final r in buses)
-                        DropdownMenuItem(
-                          value: r.busId,
-                          child: Text(
-                            r.operatorName.isEmpty
-                                ? r.plate
-                                : '${r.plate} - ${r.operatorName}',
-                          ),
-                        ),
-                    ],
-                    onChanged: (v) => setState(() => _busId = v),
-                  ),
-              ],
-            ),
+          const Padding(
+            padding: EdgeInsets.only(top: 2),
+            child: Icon(Icons.check_rounded, size: 16, color: DashColors.green),
           ),
-          const SizedBox(width: 12),
-          FilledButton.icon(
-            onPressed: hasData && selected != null
-                ? () => _run('Coaching report', () async {
-                      final bytes = await PdfReports.busCoachingReport(
-                        report: selected,
-                        days: _days,
-                        generatedAt: DateTime.now(),
-                      );
-                      final plate = selected.plate
-                          .toLowerCase()
-                          .replaceAll(RegExp(r'[^a-z0-9]+'), '');
-                      return _savePdf('coaching_$plate', bytes);
-                    })
-                : null,
-            icon: const Icon(Icons.download),
-            label: const Text('Download'),
-          ),
+          const SizedBox(width: 8),
+          Expanded(child: Text(text, style: const TextStyle(fontSize: 13.5))),
         ],
       ),
     );
