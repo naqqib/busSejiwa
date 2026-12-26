@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart' show GeoPoint;
-import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,14 +9,9 @@ import '../../../core/models/models.dart';
 import '../../../core/services/firestore_service.dart';
 import '../../../core/utils/live_trips.dart';
 import '../../rating/rating_service.dart';
-import '../../test_data/demo_route.dart' as routes;
-import '../../test_data/east_west_highway.dart';
-import '../../test_data/gps_trace_simulator.dart';
 import '../dashboard_service.dart';
 import '../theme/dashboard_theme.dart';
 import '../widgets/speed_limit_sign.dart';
-import 'demo_route.dart';
-import 'live_demo_simulator.dart';
 
 /// Live Bus Monitoring (proposal 5.1).
 ///
@@ -36,8 +30,6 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
   final _db = FirestoreService();
   final _map = MapController();
   // one simulator per demo bus, all run at the same time
-  final _sims = <LiveDemoSimulator>[];
-  bool get _demoRunning => _sims.any((s) => s.running);
 
   late final Stream<List<Trip>> _tripsStream = _db.streamActiveTrips();
   late final Stream<List<Violation>> _violationsStream =
@@ -81,9 +73,6 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
   @override
   void dispose() {
     _tick?.cancel();
-    for (final s in _sims) {
-      s.stop();
-    }
     super.dispose();
   }
 
@@ -115,55 +104,6 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
     _map.fitCamera(
       CameraFit.bounds(bounds: _malaysia, padding: const EdgeInsets.all(24)),
     );
-  }
-
-  Future<void> _toggleDemo() async {
-    try {
-      if (_demoRunning) {
-        for (final s in _sims) {
-          await s.stop();
-        }
-        _sims.clear();
-        _centerMalaysia();
-      } else {
-        // the 3 demo buses on real Malaysian roads, different driving styles
-        final plan = <(String, SimRoute, DriverProfile, double)>[
-          // WXY 1234 express, speeds on the East-West Highway (makes alerts)
-          ('demo_bus_01', demoRoadRoute, DriverProfile.reckless, 15),
-          // PKV 2101 Rapid Penang, Komtar -> Sg Nibong
-          ('demo_bus_04', routes.penangSentralToSgNibongRoute,
-              DriverProfile.moderate, 3),
-          // PKV 2102 Rapid Penang, the other way, drives safely
-          ('demo_bus_05',
-              routes.penangSentralToSgNibongRoute
-                  .reversed('Sungai Nibong → Komtar'),
-              DriverProfile.safe, 3),
-        ];
-        for (final (busId, route, profile, speed) in plan) {
-          final sim = LiveDemoSimulator();
-          _sims.add(sim);
-          await sim.start(
-            busId: busId,
-            route: route,
-            profile: profile,
-            speedFactor: speed,
-          );
-        }
-        // show Penang + Gerik together
-        _map.fitCamera(CameraFit.bounds(
-          bounds: LatLngBounds(
-            const LatLng(5.25, 100.2),
-            const LatLng(5.75, 101.9),
-          ),
-          padding: const EdgeInsets.all(40),
-        ));
-      }
-      if (mounted) setState(() {});
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Demo failed: $e')));
-    }
   }
 
   // --------------------------------------------------------------- build
@@ -316,15 +256,6 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
                       icon: const Icon(Icons.my_location, size: 18),
                       label: const Text('Center'),
                     ),
-                    if (kDebugMode) ...[
-                      const SizedBox(width: 4),
-                      OutlinedButton.icon(
-                        onPressed: _toggleDemo,
-                        icon: Icon(_demoRunning ? Icons.stop : Icons.play_arrow),
-                        label: Text(
-                            _demoRunning ? 'Stop demo (3 buses)' : 'Start demo (3 buses)'),
-                      ),
-                    ],
                   ],
                 ),
               ],

@@ -6,19 +6,19 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('DemoFleet', () {
-    test('has 3 buses: 2 Rapid Penang and 1 express', () {
+    test('has 5 buses: 3 Rapid Penang and 2 express', () {
       final buses = DemoFleet.buses.values.toList();
-      expect(buses.length, 3);
+      expect(buses.length, 5);
       final stage = buses.where((b) => b['busType'] == 'stage').toList();
-      expect(stage.length, 2);
+      expect(stage.length, 3);
       expect(stage.every((b) => b['operatorName'] == 'Rapid Penang'), isTrue);
-      expect(buses.where((b) => b['busType'] == 'express').length, 1);
+      expect(buses.where((b) => b['busType'] == 'express').length, 2);
     });
 
     test('plates are unique and every operator exists', () {
       final plates =
           DemoFleet.buses.values.map((b) => Bus.normalizePlate(b['plateNumber']!));
-      expect(plates.toSet().length, 3);
+      expect(plates.toSet().length, 5);
       for (final b in DemoFleet.buses.values) {
         expect(DemoFleet.operators.containsKey(b['operatorId']), isTrue);
       }

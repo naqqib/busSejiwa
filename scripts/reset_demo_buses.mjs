@@ -1,14 +1,15 @@
 // Clean start for the demo:
 //  - deletes ALL old trips, violations and ratings
-//  - keeps every real bus from data.gov.my (they just become "not rated",
-//    so the app only lists them after a passenger scans one and rides)
-//  - deletes every other bus (old demo buses like JDT 9012, test buses)
-//  - adds the 3 demo buses (2 Rapid Penang + 1 express) with a starting
+//  - keeps only 30 real buses from data.gov.my (Rapid Penang first),
+//    deletes the other real buses and every old test / demo bus
+//  - adds the 5 demo buses (3 Rapid Penang + 2 express) with a starting
 //    score, like passengers already used the app on them
 // Users / accounts are not touched.
+// Buses only move when a phone runs Live Speed on them (no fake movement).
 //
 // Run from the scripts folder:  node reset_demo_buses.mjs
 // Needs scripts/serviceAccountKey.json (never commit it).
+// Run it ONCE, it uses Firestore quota (free plan: 20k writes/deletes a day).
 
 import fs from "fs";
 import { initializeApp, cert } from "firebase-admin/app";
@@ -33,13 +34,20 @@ const BUSES = {
   demo_bus_01: { plateNumber: "WXY 1234", operatorId: "op_transnasional", operatorName: "Konsortium Bas Ekspres", route: "Penang Sentral → TBS Kuala Lumpur (PLUS Highway)", model: "Scania K410IB", busType: "express" },
   demo_bus_04: { plateNumber: "PKV 2101", operatorId: "op_rapid_penang", operatorName: "Rapid Penang", route: "Komtar → USM (Gelugor)", model: "Scania K250UB", busType: "stage" },
   demo_bus_05: { plateNumber: "PKV 2102", operatorId: "op_rapid_penang", operatorName: "Rapid Penang", route: "Weld Quay → Teluk Bahang", model: "Scania K250UB", busType: "stage" },
+  demo_bus_06: { plateNumber: "PKV 2103", operatorId: "op_rapid_penang", operatorName: "Rapid Penang", route: "Komtar → Penang Airport (Bayan Lepas)", model: "Scania K250UB", busType: "stage" },
+  demo_bus_07: { plateNumber: "WPE 7788", operatorId: "op_transnasional", operatorName: "Konsortium Bas Ekspres", route: "Butterworth → Ipoh Amanjaya (PLUS Highway)", model: "Volvo B11R", busType: "express" },
 };
+
+// how many real (data.gov.my) buses to keep
+const KEEP_REAL = 30;
 
 // starting scores (penalties add up to 100 - score)
 const BASELINES = {
   demo_bus_01: { score: 89, penalties: { frequency: 6, duration: 2, magnitude: 3 }, tripsCounted: 24, violationsLast30Days: 1 },
   demo_bus_04: { score: 76, penalties: { frequency: 12, duration: 6, magnitude: 6 }, tripsCounted: 9, violationsLast30Days: 4 },
   demo_bus_05: { score: 94, penalties: { frequency: 3, duration: 1.5, magnitude: 1.5 }, tripsCounted: 15, violationsLast30Days: 1 },
+  demo_bus_06: { score: 82, penalties: { frequency: 9, duration: 4.5, magnitude: 4.5 }, tripsCounted: 11, violationsLast30Days: 2 },
+  demo_bus_07: { score: 68, penalties: { frequency: 16, duration: 8, magnitude: 8 }, tripsCounted: 14, violationsLast30Days: 5 },
 };
 
 // past rides for the demo buses, so the score, alerts and coaching match.
@@ -64,6 +72,23 @@ const HISTORY = {
     trips: 15, km: 18, maxSpeed: 54, at: [5.4189, 100.3378],
     violations: [
       [9, 7, 54, 50, 20, "Jalan Tanjung Bungah", "secondary", 5.4655, 100.2790],
+    ],
+  },
+  demo_bus_06: {
+    trips: 11, km: 16, maxSpeed: 58, at: [5.2971, 100.2770],
+    violations: [
+      [4, 8, 63, 50, 30, "Jalan Tun Dr Awang", "primary", 5.3150, 100.2860],
+      [13, 18, 61, 50, 25, "Jalan Sultan Azlan Shah", "primary", 5.3520, 100.3010],
+    ],
+  },
+  demo_bus_07: {
+    trips: 14, km: 160, maxSpeed: 96, at: [4.5975, 101.0901],
+    violations: [
+      [1, 9, 112, 90, 60, "PLUS Expressway (E1)", "motorway", 4.9800, 100.6900],
+      [3, 16, 104, 90, 45, "PLUS Expressway (E1)", "motorway", 5.1500, 100.5300],
+      [8, 10, 99, 90, 30, "PLUS Expressway (E1)", "motorway", 4.7600, 100.9300],
+      [15, 15, 108, 90, 50, "PLUS Expressway (E1)", "motorway", 4.6900, 101.0300],
+      [22, 11, 97, 90, 25, "PLUS Expressway (E1)", "motorway", 5.0500, 100.6200],
     ],
   },
 };
@@ -97,20 +122,24 @@ async function main() {
   await wipe("violations");
   await wipe("ratings");
 
-  // keep: real data.gov.my buses + our 3 demo buses. delete the rest.
+  // keep: 30 real data.gov.my buses (Rapid Penang first) + our 5 demo buses
   const busSnap = await db.collection("buses").get();
-  const gone = busSnap.docs.filter((d) => {
-    if (BUSES[d.id]) return false;
-    // old demo buses (JDT 9012, PNQ 5678...) go, even if labelled data.gov.my
-    if (d.id.startsWith("demo_bus_")) return true;
-    const data = d.data();
-    const real = data.dataSource === "data.gov.my" || /^(rp_|rkl_|jb_)/.test(d.id);
-    return !real;
-  });
+  const isReal = (d) =>
+    !d.id.startsWith("demo_bus_") &&
+    (d.data().dataSource === "data.gov.my" || /^(rp_|rkl_|jb_)/.test(d.id));
+  const real = busSnap.docs
+    .filter(isReal)
+    .sort((a, b) => {
+      // rapid penang (rp_) first, then the rest by id
+      const pa = a.id.startsWith("rp_") ? 0 : 1;
+      const pb = b.id.startsWith("rp_") ? 0 : 1;
+      return pa - pb || a.id.localeCompare(b.id);
+    });
+  const keepIds = new Set(real.slice(0, KEEP_REAL).map((d) => d.id));
+  const gone = busSnap.docs.filter((d) => !BUSES[d.id] && !keepIds.has(d.id));
   await deleteRefs(gone.map((d) => d.ref));
-  console.log(`  buses: deleted ${gone.length} non-real bus(es)` +
-    (gone.length ? ` (${gone.map((d) => d.data().plateNumber || d.id).join(", ")})` : ""));
-  console.log(`  buses: kept ${busSnap.size - gone.length} (real data + demo)`);
+  console.log(`  buses: deleted ${gone.length}`);
+  console.log(`  buses: kept ${keepIds.size} real + ${Object.keys(BUSES).length} demo`);
 
   // operators only our old seeds made and no bus uses any more
   const usedOps = new Set(
@@ -124,7 +153,7 @@ async function main() {
   await deleteRefs(oldOps.map((d) => d.ref));
   console.log(`  operators: deleted ${oldOps.length} unused demo operator(s)`);
 
-  console.log("Adding the 3 demo buses...");
+  console.log("Adding the 5 demo buses...");
   const now = Timestamp.now();
   const batch = db.batch();
   for (const [id, data] of Object.entries(OPERATORS)) {
