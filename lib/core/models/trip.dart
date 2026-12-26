@@ -33,6 +33,9 @@ class Trip {
   final GeoPoint? lastLocation;
   final double lastSpeedKmh;
 
+  /// When the phone last sent a GPS point (live = within 2 minutes).
+  final DateTime? lastUpdateAt;
+
   const Trip({
     this.id = '',
     required this.busId,
@@ -48,6 +51,7 @@ class Trip {
     this.harshEventCount = 0,
     this.lastLocation,
     this.lastSpeedKmh = 0,
+    this.lastUpdateAt,
   });
 
   Duration get duration => (endTime ?? DateTime.now()).difference(startTime);
@@ -67,6 +71,7 @@ class Trip {
         harshEventCount: (map['harshEventCount'] as num?)?.toInt() ?? 0,
         lastLocation: map['lastLocation'] as GeoPoint?,
         lastSpeedKmh: (map['lastSpeedKmh'] as num?)?.toDouble() ?? 0,
+        lastUpdateAt: (map['lastUpdateAt'] as Timestamp?)?.toDate(),
       );
 
   factory Trip.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) =>
@@ -86,6 +91,8 @@ class Trip {
         'harshEventCount': harshEventCount,
         'lastLocation': lastLocation,
         'lastSpeedKmh': lastSpeedKmh,
+        if (lastUpdateAt != null)
+          'lastUpdateAt': Timestamp.fromDate(lastUpdateAt!),
       };
 
   Trip copyWith({

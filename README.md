@@ -1,6 +1,6 @@
 # 🚌 BusSejiwa — Malaysian Bus Safety Companion
 
-**BusSejiwa** is a Flutter + Firebase mobile application developed for **CAT304 (Group 20, Universiti Sains Malaysia)**. It empowers Malaysian bus passengers to check a bus's live safety rating before boarding, scan onboard QR codes, monitor speeding violations, and access real Malaysian public bus data powered by Malaysia's Official Open Data API (`data.gov.my`).
+**BusSejiwa** is a Flutter + Firebase mobile application developed for **CAT304 (Group 20, Universiti Sains Malaysia)**. It lets Malaysian bus passengers check a bus's safety rating before boarding, scan onboard QR codes and get speeding alerts. Speed comes from the passenger's own phone GPS, so a bus only shows as live when a passenger on it has Live Speed on.
 
 ---
 
@@ -10,7 +10,7 @@
 * **Real-Time Safety Ratings:** Live Firestore-backed safety scores (`0–100`) color-coded into **Safe (≥80)**, **Caution (60–79)**, and **High Risk (<60)** tiers, alongside recent speeding violation logs.
 * **Live Quick Check Carousel:** Horizontal peeking carousel on the Home screen streaming real buses and live safety ratings from Cloud Firestore.
 * **Persistent Search History:** Automatically saves the 5 most recently searched bus plates locally via `shared_preferences`.
-* **Real Malaysian Open Transit Data:** Integrates **Rapid Penang**, **Rapid KL**, and **BAS.MY Johor Bahru** live GTFS-Realtime & GTFS-Static feeds from `api.data.gov.my`.
+* **Demo Fleet:** 10 demo buses (5 Rapid Penang / Rapid KL city buses + 5 express buses). Plates are made up.
 * **Authentication & Emerald Safety UI:** Email/Password and native Google Sign-In (`firebase_auth` + `google_sign_in`), animated welcome & onboarding flows, and custom micro-interactions.
 
 ---
@@ -23,15 +23,15 @@
 | **Authentication** | Firebase Auth, Google Sign-In |
 | **Database** | Cloud Firestore (Real-time Streams, Composite Indexes, Security Rules) |
 | **QR & Local Storage** | `mobile_scanner`, `shared_preferences` |
-| **Open Data Sync** | Node.js (`.mjs`), `gtfs-realtime-bindings`, `adm-zip`, `firebase-admin` |
-| **Public Transit Data** | Malaysia Official Open API (`api.data.gov.my` — CC BY 4.0) |
+| **Admin Script** | Node.js (`.mjs`), `firebase-admin` (`scripts/reset_demo_buses.mjs`) |
+| **Speed Data** | Passenger phone GPS (`geolocator`) + OpenStreetMap road limits |
 
 ---
 
 ## 🗄️ Firestore Collections
 
 * `users/{uid}` — Passenger, operator, and admin user profiles
-* `operators/{operatorId}` — Bus operators (e.g., Rapid Penang, Rapid KL, BAS.MY Johor, Express operators)
+* `operators/{operatorId}` — Bus operators (Rapid Penang, Rapid KL and 3 express operators)
 * `buses/{busId}` — Bus records (`plateNumber`, `plateKey`, `operatorId`, `operatorName`, `route`, `model`, live telemetry)
 * `ratings/{busId}` — Aggregated safety score (`score`, `tripsCounted`, `isProvisional`, `violationsLast30Days`)
 * `violations/{violationId}` — Speeding violation records indexed by `busId` + `timestamp DESC`
@@ -44,9 +44,9 @@
 ### 1. Prerequisites
 * Flutter SDK (`3.x`)
 * Firebase CLI (`firebase-tools`)
-* Node.js (`18+`, optional — only needed to run the `data.gov.my` sync script)
+* Node.js (`18+`, optional — only needed to run `scripts/reset_demo_buses.mjs`)
 
 ### 2. Install & Run the App
-```bash
+````bash
 flutter pub get
 flutter run

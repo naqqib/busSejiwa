@@ -25,7 +25,8 @@ class Bus {
   final String? inspectionStatus;
   final DateTime createdAt;
 
-  /// Live open-data telemetry synced from data.gov.my GTFS-RT (nullable for demo/express buses).
+  /// Old live fields, not set for the demo buses. Live speed now comes from
+  /// the passenger's active trip instead.
   final double? lastSpeedKmh;
   final DateTime? lastSeenAt;
 

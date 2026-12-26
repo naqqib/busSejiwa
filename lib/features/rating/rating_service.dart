@@ -48,6 +48,31 @@ class RatingService {
     return refreshRating(trip.busId);
   }
 
+  /// buses that passengers already rode (have a real score), live.
+  /// the phone app lists only these, any other bus is found by search / QR.
+  Stream<List<Bus>> streamRatedBuses() {
+    final fs = FirebaseFirestore.instance;
+    return fs
+        .collection('ratings')
+        .where('tripsCounted', isGreaterThan: 0)
+        .snapshots()
+        .asyncMap((snap) async {
+      final ids = snap.docs.map((d) => d.id).toList();
+      final buses = <Bus>[];
+      // whereIn takes max 30 ids at a time
+      for (var i = 0; i < ids.length; i += 30) {
+        final chunk = ids.sublist(i, i + 30 > ids.length ? ids.length : i + 30);
+        final q = await fs
+            .collection('buses')
+            .where(FieldPath.documentId, whereIn: chunk)
+            .get();
+        buses.addAll(q.docs.map(Bus.fromDoc));
+      }
+      buses.sort((a, b) => a.plateNumber.compareTo(b.plateNumber));
+      return buses;
+    });
+  }
+
   /// all saved ratings, live (for the bus safety page)
   Stream<List<Rating>> streamAllRatings() => FirebaseFirestore.instance
       .collection('ratings')

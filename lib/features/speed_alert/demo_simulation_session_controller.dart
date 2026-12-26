@@ -793,8 +793,7 @@ class DemoSimulationSessionController extends ChangeNotifier {
           speedKmh: update.smoothedSpeedKmh,
           limitKmh: resolved.effectiveLimitKmh,
           roadName: _currentRoadName,
-          zoneLabel: resolved.activeZoneLabel ??
-              (resolved.isHighRiskZone ? 'High-risk road' : null),
+          zoneLabel: resolved.activeZoneLabel,
         ),
       );
     }

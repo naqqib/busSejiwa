@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../../core/models/models.dart';
+import '../../test_data/east_west_highway.dart';
 import '../../test_data/gps_sample.dart';
 import '../../test_data/gps_trace_simulator.dart';
 import '../../test_data/trace_analyzer.dart';
@@ -32,6 +33,7 @@ class LiveDemoSimulator {
 
   Future<void> start({
     required String busId,
+    SimRoute? route, // default = East-West Highway
     DriverProfile profile = DriverProfile.reckless,
     double speedFactor = 15,
   }) async {
@@ -41,7 +43,7 @@ class LiveDemoSimulator {
 
     final now = DateTime.now();
     final trace = GpsTraceSimulator(
-      route: demoRoadRoute,
+      route: route ?? demoRoadRoute,
       profile: profile,
       start: now,
       seed: now.millisecondsSinceEpoch % 100000,
@@ -57,6 +59,7 @@ class LiveDemoSimulator {
         userId: uid,
         startTime: now,
         lastLocation: GeoPoint(first.lat, first.lng),
+        lastUpdateAt: now,
       ).toMap(),
       'simulated': true,
     });
@@ -74,6 +77,7 @@ class LiveDemoSimulator {
           await tripRef.update({
             'lastLocation': GeoPoint(s.lat, s.lng),
             'lastSpeedKmh': s.speedKmh,
+            'lastUpdateAt': Timestamp.fromDate(t),
           });
         }
 

@@ -95,6 +95,7 @@ class FirestoreService {
   }) => _trips.doc(tripId).update({
     'lastLocation': location,
     'lastSpeedKmh': speedKmh,
+    'lastUpdateAt': Timestamp.now(),
   });
 
   /// Saves the final trip summary (status completed or discarded).

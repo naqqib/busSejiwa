@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/models/models.dart';
 import '../../../core/services/firestore_service.dart';
 import '../dashboard_service.dart';
+import '../theme/dashboard_theme.dart';
 import '../widgets/severity_style.dart';
 import 'coaching_report.dart';
 
@@ -30,7 +31,6 @@ class _CoachingPageState extends State<CoachingPage> {
   bool _loading = true;
   String? _error;
   bool _maybeTruncated = false;
-  DateTime _generatedAt = DateTime.now();
 
   int _days = 30;
   String? _operatorId; // admin only
@@ -55,9 +55,12 @@ class _CoachingPageState extends State<CoachingPage> {
       final ratingList = await _db.getAllRatings();
       final ratings = {for (final r in ratingList) r.busId: r};
 
+      // only buses in use: rated by passenger trips, or with speeding events
       final ids = <String>{
         ...violations.map((v) => v.busId),
-        ...ratings.keys,
+        ...ratings.entries
+            .where((e) => e.value.tripsCounted > 0)
+            .map((e) => e.key),
       }..removeWhere((id) => id.isEmpty);
 
       final missing = ids.where((id) => !_lookedUp.contains(id)).toList();
@@ -74,7 +77,8 @@ class _CoachingPageState extends State<CoachingPage> {
       }
 
       final reports = [
-        for (final id in ids)
+        // skip scores for buses that were deleted
+        for (final id in ids.where(_buses.containsKey))
           BusReport(
             busId: id,
             bus: _buses[id],
@@ -87,7 +91,6 @@ class _CoachingPageState extends State<CoachingPage> {
       setState(() {
         _reports = reports;
         _maybeTruncated = violations.length >= _limit;
-        _generatedAt = DateTime.now();
         _loading = false;
       });
     } catch (e) {
@@ -127,8 +130,6 @@ class _CoachingPageState extends State<CoachingPage> {
           return a.countOf(Severity.danger).compareTo(b.countOf(Severity.danger));
         case 6:
           return a.countOf(Severity.warning).compareTo(b.countOf(Severity.warning));
-        case 7:
-          return a.highRiskCount.compareTo(b.highRiskCount);
         default:
           return a.avgExcess.compareTo(b.avgExcess);
       }
@@ -147,7 +148,7 @@ class _CoachingPageState extends State<CoachingPage> {
   String _tier(double score) {
     if (score >= 80) return 'Safe';
     if (score >= 60) return 'Caution';
-    return 'High risk';
+    return 'Speeds a lot';
   }
 
   // --------------------------------------------------------------- build
@@ -167,27 +168,28 @@ class _CoachingPageState extends State<CoachingPage> {
     selected ??= rows.isEmpty ? null : rows.first;
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
       children: [
         _buildControls(),
         const SizedBox(height: 8),
         Text(
-          'Reports describe buses and operators, not individual drivers. '
-          'Based on speeding events recorded by passengers\' phones.',
+          'From speeding recorded by passengers\' phones.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
         if (_maybeTruncated)
           const Padding(
             padding: EdgeInsets.only(top: 4),
             child: Text(
-              'More than 1000 events in this period: the newest 1000 are used.',
+              'Showing the newest 1000 events.',
             ),
           ),
         const SizedBox(height: 12),
         if (rows.isEmpty)
           const Padding(
             padding: EdgeInsets.all(24),
-            child: Center(child: Text('No buses to report on for this period.')),
+            child: Center(
+              child: Text('No bus used yet. A bus shows here after a passenger rides it.'),
+            ),
           )
         else ...[
           _buildOverview(rows, selected!),
@@ -208,8 +210,6 @@ class _CoachingPageState extends State<CoachingPage> {
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Text('Coaching Reports',
-            style: Theme.of(context).textTheme.titleLarge),
         DropdownButton<int>(
           value: _days,
           items: const [
@@ -243,7 +243,7 @@ class _CoachingPageState extends State<CoachingPage> {
             }),
           ),
         IconButton(
-          tooltip: 'Reload from database',
+          tooltip: 'Refresh',
           icon: const Icon(Icons.refresh),
           onPressed: _load,
         ),
@@ -261,13 +261,19 @@ class _CoachingPageState extends State<CoachingPage> {
           }),
         );
 
+    // table fills the card width, height fits the rows (max ~7 rows, then scroll)
+    final height = (58.0 + rows.length * 52).clamp(110.0, 420.0);
     return Card(
+      clipBehavior: Clip.antiAlias,
       child: SizedBox(
-        height: 300,
-        child: SingleChildScrollView(
+        height: height,
+        child: LayoutBuilder(
+          builder: (context, c) => SingleChildScrollView(
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            child: DataTable(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minWidth: c.maxWidth),
+              child: DataTable(
               showCheckboxColumn: false,
               sortColumnIndex: _sortColumn,
               sortAscending: _ascending,
@@ -279,8 +285,6 @@ class _CoachingPageState extends State<CoachingPage> {
                 col('Critical', 4, numeric: true),
                 col('Danger', 5, numeric: true),
                 col('Warning', 6, numeric: true),
-                col('High-risk', 7, numeric: true),
-                col('Avg excess', 8, numeric: true),
               ],
               rows: [
                 for (final r in rows)
@@ -307,14 +311,12 @@ class _CoachingPageState extends State<CoachingPage> {
                       DataCell(Text('${r.countOf(Severity.critical)}')),
                       DataCell(Text('${r.countOf(Severity.danger)}')),
                       DataCell(Text('${r.countOf(Severity.warning)}')),
-                      DataCell(Text('${r.highRiskCount}')),
-                      DataCell(Text(r.total == 0
-                          ? '-'
-                          : '+${r.avgExcess.round()} km/h')),
                     ],
                   ),
               ],
             ),
+            ),
+          ),
           ),
         ),
       ),
@@ -323,152 +325,158 @@ class _CoachingPageState extends State<CoachingPage> {
 
   Widget _buildDetail(BusReport r) {
     final rating = r.rating;
-    final theme = Theme.of(context);
     final bus = r.bus;
+    final sub = [
+      if ((bus?.operatorName ?? '').isNotEmpty) bus!.operatorName,
+      if ((bus?.route ?? '').isNotEmpty) bus!.route,
+    ].join(' · ');
 
-    Widget metric(String label, String value) => SizedBox(
-          width: 150,
-          child: Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(value, style: theme.textTheme.headlineSmall),
-                  Text(label, style: theme.textTheme.bodySmall),
-                ],
-              ),
-            ),
+    final left = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (r.total > 0) ...[
+          _title('Severity'),
+          _SeverityBar(report: r),
+          const SizedBox(height: 20),
+        ],
+        if (rating != null && rating.penalties.isNotEmpty) ...[
+          _title('What costs the most points'),
+          _PenaltyBars(penalties: rating.penalties),
+        ],
+      ],
+    );
+
+    final right = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (r.topRoads.isNotEmpty) ...[
+          _title('Where it happens most'),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final e in r.topRoads) _RoadChip(road: e.key, count: e.value),
+            ],
           ),
-        );
+          const SizedBox(height: 20),
+        ],
+        _AdviceBox(
+          lines: r.recommendations(_days),
+          provisional: rating?.isProvisional ?? false,
+        ),
+      ],
+    );
 
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            // header
             Row(
               children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: DashColors.greenTint,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(Icons.directions_bus_rounded,
+                      color: DashColors.green),
+                ),
+                const SizedBox(width: 12),
                 Expanded(
-                  child: Text(r.plate, style: theme.textTheme.headlineSmall),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(r.plate, style: dashDisplay(size: 22)),
+                      Text(
+                        sub,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: DashColors.muted, fontSize: 13),
+                      ),
+                    ],
+                  ),
                 ),
                 if (rating != null)
                   Container(
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                     decoration: BoxDecoration(
                       color: _scoreColor(rating.score),
-                      borderRadius: BorderRadius.circular(16),
+                      borderRadius: BorderRadius.circular(12),
                     ),
-                    child: Text(
-                      '${rating.score.round()} · ${_tier(rating.score)}'
-                      '${rating.isProvisional ? ' (provisional)' : ''}',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                      ),
+                    child: Column(
+                      children: [
+                        Text(
+                          '${rating.score.round()}${rating.isProvisional ? '*' : ''}',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 20,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Text(
+                          _tier(rating.score),
+                          style: const TextStyle(
+                              color: Colors.white, fontSize: 11),
+                        ),
+                      ],
                     ),
                   ),
               ],
             ),
-            if ((bus?.operatorName ?? '').isNotEmpty) Text(bus!.operatorName),
-            if ((bus?.route ?? '').isNotEmpty) Text(bus!.route),
-            Text(
-              'Last $_days days · generated ${_stamp(_generatedAt)}',
-              style: theme.textTheme.bodySmall,
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
+            const SizedBox(height: 18),
+            // 4 numbers
+            Row(
               children: [
-                metric('Speeding events', '${r.total}'),
-                metric('In high-risk zones', '${r.highRiskCount}'),
-                metric('Average excess',
-                    r.total == 0 ? '-' : '+${r.avgExcess.round()} km/h'),
-                metric('Worst excess',
-                    r.total == 0 ? '-' : '+${r.maxExcess.round()} km/h'),
-                metric('Top speed',
-                    r.total == 0 ? '-' : '${r.maxSpeed.round()} km/h'),
-                metric('Time over limit', _duration(r.totalDurationSec)),
+                _Tile(
+                  icon: Icons.warning_amber_rounded,
+                  color: DashColors.amber,
+                  value: '${r.total}',
+                  label: 'Speeding events',
+                ),
+                _Tile(
+                  icon: Icons.trending_up_rounded,
+                  color: DashColors.orange,
+                  value: r.total == 0 ? '-' : '+${r.maxExcess.round()} km/h',
+                  label: 'Worst excess',
+                ),
+                _Tile(
+                  icon: Icons.speed_rounded,
+                  color: DashColors.red,
+                  value: r.total == 0 ? '-' : '${r.maxSpeed.round()} km/h',
+                  label: 'Top speed',
+                ),
+                _Tile(
+                  icon: Icons.timer_outlined,
+                  color: DashColors.green,
+                  value: _duration(r.totalDurationSec),
+                  label: 'Time over limit',
+                  last: true,
+                ),
               ],
             ),
-            if (r.total > 0) ...[
-              const SizedBox(height: 12),
-              Text('Severity', style: theme.textTheme.titleSmall),
-              const SizedBox(height: 6),
-              _SeverityBar(report: r),
-            ],
-            if (rating != null && rating.penalties.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              Text('What costs the most points',
-                  style: theme.textTheme.titleSmall),
-              const SizedBox(height: 6),
-              _PenaltyBars(penalties: rating.penalties),
-            ],
-            if (rating != null && rating.trend.length >= 2) ...[
-              const SizedBox(height: 16),
-              Text('Safety score trend', style: theme.textTheme.titleSmall),
-              const SizedBox(height: 6),
-              SizedBox(
-                height: 120,
-                child: CustomPaint(
-                  painter: _TrendPainter(
-                    points: rating.trend,
-                    color: theme.colorScheme.primary,
-                    gridColor: Colors.grey.shade300,
-                  ),
-                  size: Size.infinite,
-                ),
-              ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(_stamp(rating.trend.first.date).substring(0, 10),
-                      style: theme.textTheme.bodySmall),
-                  Text('score 0-100', style: theme.textTheme.bodySmall),
-                  Text(_stamp(rating.trend.last.date).substring(0, 10),
-                      style: theme.textTheme.bodySmall),
-                ],
-              ),
-            ],
-            if (r.total > 0) ...[
-              const SizedBox(height: 16),
-              Text('When it happens (hour of day)',
-                  style: theme.textTheme.titleSmall),
-              const SizedBox(height: 6),
-              _HourBars(counts: r.byHour),
-              if (r.topRoads.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                Text('Where it happens most', style: theme.textTheme.titleSmall),
-                const SizedBox(height: 6),
-                for (final e in r.topRoads) Text('${e.key}: ${e.value} events'),
-              ],
-            ],
-            const SizedBox(height: 16),
-            Text('Recommendations', style: theme.textTheme.titleSmall),
-            const SizedBox(height: 6),
-            for (final line in r.recommendations(_days))
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 3),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('•  '),
-                    Expanded(child: Text(line)),
-                  ],
-                ),
-              ),
-            if (rating == null)
-              const Padding(
-                padding: EdgeInsets.only(top: 8),
-                child: Text('This bus has no safety score yet.'),
-              ),
-            const SizedBox(height: 8),
-            Text(
-              '* provisional: fewer than ${Rating.minTripsForRating} rated trips.',
-              style: theme.textTheme.bodySmall,
+            const SizedBox(height: 22),
+            // wide: two columns, narrow: stacked
+            LayoutBuilder(
+              builder: (context, c) => c.maxWidth < 800
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [left, const SizedBox(height: 20), right],
+                    )
+                  : Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(flex: 3, child: left),
+                        const SizedBox(width: 32),
+                        Expanded(flex: 2, child: right),
+                      ],
+                    ),
             ),
           ],
         ),
@@ -479,9 +487,6 @@ class _CoachingPageState extends State<CoachingPage> {
 
 // -------------------------------------------------------------- helpers
 
-String _two(int n) => n.toString().padLeft(2, '0');
-String _stamp(DateTime t) =>
-    '${t.year}-${_two(t.month)}-${_two(t.day)} ${_two(t.hour)}:${_two(t.minute)}';
 
 String _duration(int sec) {
   if (sec <= 0) return '0 s';
@@ -496,25 +501,33 @@ class _SeverityBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final parts = <Widget>[];
+    final legend = <Widget>[];
     for (final s in Severity.values) {
       final n = report.countOf(s);
       if (n == 0) continue;
       parts.add(Expanded(
         flex: n,
-        child: Container(
-          height: 22,
-          alignment: Alignment.center,
-          color: severityColor(s),
-          child: Text(
-            '${s.name} $n',
-            style: const TextStyle(color: Colors.white, fontSize: 11),
-          ),
-        ),
+        child: Container(height: 12, color: severityColor(s)),
+      ));
+      legend.add(Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CircleAvatar(radius: 4, backgroundColor: severityColor(s)),
+          const SizedBox(width: 6),
+          Text('${severityLabel(s)} $n', style: const TextStyle(fontSize: 12.5)),
+        ],
       ));
     }
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(6),
-      child: Row(children: parts),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(99),
+          child: Row(children: parts),
+        ),
+        const SizedBox(height: 8),
+        Wrap(spacing: 16, children: legend),
+      ],
     );
   }
 }
@@ -527,12 +540,10 @@ class _PenaltyBars extends StatelessWidget {
     'frequency': 'Speeding frequency',
     'duration': 'Time over the limit',
     'magnitude': 'How far over the limit',
-    'harshEvents': 'Harsh braking / acceleration',
-    'highRiskZone': 'Speeding in high-risk zones',
   };
 
   /// Readable label even if the rating code renames or adds a penalty,
-  /// for example "highRiskZone" becomes "High risk zone".
+  /// for example "nightSpeeding" becomes "Night speeding".
   static String _label(String key) {
     final known = _labels[key];
     if (known != null) return known;
@@ -558,19 +569,28 @@ class _PenaltyBars extends StatelessWidget {
       children: [
         for (final e in entries)
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 3),
+            padding: const EdgeInsets.symmetric(vertical: 5),
             child: Row(
               children: [
-                SizedBox(width: 210, child: Text(_label(e.key))),
+                SizedBox(width: 170, child: Text(_label(e.key))),
                 Expanded(
-                  child: LinearProgressIndicator(
-                    value: (e.value / maxValue).clamp(0.0, 1.0),
-                    minHeight: 10,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(99),
+                    child: LinearProgressIndicator(
+                      value: (e.value / maxValue).clamp(0.0, 1.0),
+                      minHeight: 8,
+                      color: DashColors.orange,
+                      backgroundColor: DashColors.orange.withValues(alpha: 0.12),
+                    ),
                   ),
                 ),
                 SizedBox(
-                  width: 90,
-                  child: Text('  -${e.value.toStringAsFixed(1)} pts'),
+                  width: 70,
+                  child: Text(
+                    '-${e.value.toStringAsFixed(1)}',
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
                 ),
               ],
             ),
@@ -580,97 +600,153 @@ class _PenaltyBars extends StatelessWidget {
   }
 }
 
-class _HourBars extends StatelessWidget {
-  const _HourBars({required this.counts});
-  final List<int> counts;
+// ------------------------------------------------------------ small parts
+
+Widget _title(String t) => Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Text(t,
+          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+    );
+
+/// one of the 4 number boxes
+class _Tile extends StatelessWidget {
+  const _Tile({
+    required this.icon,
+    required this.color,
+    required this.value,
+    required this.label,
+    this.last = false,
+  });
+
+  final IconData icon;
+  final Color color;
+  final String value;
+  final String label;
+  final bool last;
 
   @override
   Widget build(BuildContext context) {
-    final maxCount = counts.fold<int>(0, (a, b) => b > a ? b : a);
-    return Column(
-      children: [
-        SizedBox(
-          height: 80,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              for (var h = 0; h < 24; h++)
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 1),
-                    child: Tooltip(
-                      message: '${_two(h)}:00  ${counts[h]} event(s)',
-                      child: Container(
-                        height: maxCount == 0 ? 1 : 1 + 79 * counts[h] / maxCount,
-                        color: (h >= 22 || h < 5)
-                            ? Colors.indigo.shade300
-                            : Colors.teal.shade300,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
+    return Expanded(
+      child: Container(
+        margin: EdgeInsets.only(right: last ? 0 : 12),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.07),
+          borderRadius: BorderRadius.circular(14),
         ),
-        const SizedBox(height: 2),
-        const Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        child: Row(
           children: [
-            Text('00', style: TextStyle(fontSize: 10)),
-            Text('06', style: TextStyle(fontSize: 10)),
-            Text('12', style: TextStyle(fontSize: 10)),
-            Text('18', style: TextStyle(fontSize: 10)),
-            Text('23', style: TextStyle(fontSize: 10)),
+            Container(
+              width: 36,
+              height: 36,
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, size: 19, color: color),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(value,
+                      style: dashDisplay(size: 19, weight: FontWeight.w700)),
+                  Text(label,
+                      style: const TextStyle(
+                          fontSize: 12, color: DashColors.muted)),
+                ],
+              ),
+            ),
           ],
         ),
-      ],
+      ),
     );
   }
 }
 
-class _TrendPainter extends CustomPainter {
-  _TrendPainter({
-    required this.points,
-    required this.color,
-    required this.gridColor,
-  });
-
-  final List<RatingPoint> points;
-  final Color color;
-  final Color gridColor;
+class _RoadChip extends StatelessWidget {
+  const _RoadChip({required this.road, required this.count});
+  final String road;
+  final int count;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final grid = Paint()
-      ..color = gridColor
-      ..strokeWidth = 1;
-    for (final v in [0.0, 50.0, 100.0]) {
-      final y = size.height - v / 100 * size.height;
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
-    }
-    if (points.length < 2) return;
-
-    final line = Paint()
-      ..color = color
-      ..strokeWidth = 2.5
-      ..style = PaintingStyle.stroke;
-    final dot = Paint()..color = color;
-
-    final path = Path();
-    for (var i = 0; i < points.length; i++) {
-      final x = size.width * i / (points.length - 1);
-      final y = size.height - points[i].score.clamp(0, 100) / 100 * size.height;
-      if (i == 0) {
-        path.moveTo(x, y);
-      } else {
-        path.lineTo(x, y);
-      }
-      canvas.drawCircle(Offset(x, y), 3.5, dot);
-    }
-    canvas.drawPath(path, line);
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        border: Border.all(color: DashColors.line),
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.place_outlined, size: 15, color: DashColors.muted),
+          const SizedBox(width: 4),
+          Text(road, style: const TextStyle(fontSize: 12.5)),
+          const SizedBox(width: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+            decoration: BoxDecoration(
+              color: DashColors.greenTint,
+              borderRadius: BorderRadius.circular(99),
+            ),
+            child: Text('$count',
+                style: const TextStyle(
+                    fontSize: 11.5, fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+    );
   }
+}
+
+/// "What to tell the driver" box
+class _AdviceBox extends StatelessWidget {
+  const _AdviceBox({required this.lines, required this.provisional});
+  final List<String> lines;
+  final bool provisional;
 
   @override
-  bool shouldRepaint(covariant _TrendPainter old) =>
-      old.points != points || old.color != color;
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: DashColors.greenTint,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.lightbulb_outline_rounded,
+                  size: 18, color: DashColors.green),
+              SizedBox(width: 8),
+              Text('What to tell the driver',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          for (final line in lines)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('•  '),
+                  Expanded(child: Text(line)),
+                ],
+              ),
+            ),
+          if (provisional) ...[
+            const SizedBox(height: 8),
+            const Text('* fewer than 3 trips, score may change',
+                style: TextStyle(fontSize: 11.5, color: DashColors.muted)),
+          ],
+        ],
+      ),
+    );
+  }
 }

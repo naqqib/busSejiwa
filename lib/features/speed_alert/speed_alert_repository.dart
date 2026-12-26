@@ -29,6 +29,7 @@ class SpeedAlertRepository {
     await _firestore.collection('trips').doc(tripId).update({
       'lastLocation': location,
       'lastSpeedKmh': speedKmh,
+      'lastUpdateAt': Timestamp.now(),
     });
   }
 
