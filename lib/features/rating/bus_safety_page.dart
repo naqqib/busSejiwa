@@ -66,9 +66,21 @@ class _BusSafetyPageState extends State<BusSafetyPage> {
       };
 
   static String labelOf(SafetyGroup g) => switch (g) {
-        SafetyGroup.speeding => 'Speeding a lot',
-        SafetyGroup.sometimes => 'Speeds sometimes',
-        SafetyGroup.ok => 'OK',
+        SafetyGroup.speeding => 'Speeding',
+        SafetyGroup.sometimes => 'Caution',
+        SafetyGroup.ok => 'Safe',
+      };
+
+  static IconData iconOf(SafetyGroup g) => switch (g) {
+        SafetyGroup.speeding => Icons.close_rounded,
+        SafetyGroup.sometimes => Icons.priority_high_rounded,
+        SafetyGroup.ok => Icons.check_rounded,
+      };
+
+  static String rangeOf(SafetyGroup g) => switch (g) {
+        SafetyGroup.speeding => 'Score under 60',
+        SafetyGroup.sometimes => 'Score 60-79',
+        SafetyGroup.ok => 'Score 80+',
       };
 
   @override
@@ -89,7 +101,11 @@ class _BusSafetyPageState extends State<BusSafetyPage> {
         for (final r in rated) {
           _loadBus(r.busId);
         }
-        final visible = rated.where((r) => _canSee(r.busId)).toList();
+        final visible = rated
+            .where((r) => _canSee(r.busId))
+            // skip scores of buses that were deleted
+            .where((r) => !(_buses.containsKey(r.busId) && _buses[r.busId] == null))
+            .toList();
 
         final counts = {for (final g in SafetyGroup.values) g: 0};
         for (final r in visible) {
@@ -104,7 +120,7 @@ class _BusSafetyPageState extends State<BusSafetyPage> {
           children: [
             _speedChecks(),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              padding: const EdgeInsets.fromLTRB(24, 12, 24, 12),
               child: Wrap(
                 spacing: 8,
                 runSpacing: 8,
@@ -115,30 +131,25 @@ class _BusSafetyPageState extends State<BusSafetyPage> {
                     onSelected: (_) => setState(() => _filter = null),
                   ),
                   for (final g in SafetyGroup.values)
-                    ChoiceChip(
-                      avatar: CircleAvatar(backgroundColor: colorOf(g), radius: 6),
-                      label: Text('${labelOf(g)} (${counts[g]})'),
-                      selected: _filter == g,
-                      onSelected: (_) => setState(() => _filter = g),
+                    Tooltip(
+                      message: rangeOf(g),
+                      child: ChoiceChip(
+                        avatar: CircleAvatar(backgroundColor: colorOf(g), radius: 5),
+                        label: Text('${labelOf(g)} (${counts[g]})'),
+                        selected: _filter == g,
+                        onSelected: (_) => setState(() => _filter = g),
+                      ),
                     ),
                 ],
-              ),
-            ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Text(
-                'Score from passenger trips: under 60 = speeding a lot, '
-                '60-79 = speeds sometimes, 80+ = ok. Worst bus on top.',
-                style: TextStyle(fontSize: 12.5, color: Colors.black54),
               ),
             ),
             Expanded(
               child: shown.isEmpty
                   ? const Center(child: Text('No rated buses here yet.'))
                   : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                      padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
                       itemCount: shown.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                      separatorBuilder: (_, __) => const SizedBox(height: 10),
                       itemBuilder: (_, i) => _busTile(shown[i]),
                     ),
             ),
@@ -221,47 +232,108 @@ class _BusSafetyPageState extends State<BusSafetyPage> {
     final color = colorOf(group);
     final provisional = r.tripsCounted < Rating.minTripsForRating;
 
+    Widget stat(IconData icon, String text) => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 16, color: Colors.black45),
+            const SizedBox(width: 4),
+            Text(text, style: const TextStyle(fontSize: 13)),
+          ],
+        );
+
     return Card(
-      child: ListTile(
-        leading: Container(
-          width: 56,
-          height: 40,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.12),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Text(
-            r.score.toStringAsFixed(0),
-            style: TextStyle(
-              color: color,
-              fontWeight: FontWeight.w800,
-              fontSize: 18,
-            ),
-          ),
-        ),
-        title: Text(
-          bus?.plateNumber ?? r.busId,
-          style: const TextStyle(fontWeight: FontWeight.w700),
-        ),
-        subtitle: Text(
-          [
-            if (bus != null) bus.operatorName,
-            if (bus != null && bus.route.isNotEmpty) bus.route,
-            '${r.violationsLast30Days} speeding in 30 days',
-            '${r.tripsCounted} ${r.tripsCounted == 1 ? 'ride' : 'rides'}'
-                '${provisional ? ' (provisional)' : ''}',
-          ].join(' · '),
-        ),
-        trailing: Text(
-          labelOf(group),
-          style: TextStyle(color: color, fontWeight: FontWeight.w700),
-        ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
         onTap: bus == null
             ? null
             : () => Navigator.of(context).push(
                   MaterialPageRoute<void>(builder: (_) => BusProfileScreen(bus: bus)),
                 ),
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(width: 5, color: color), // colour strip
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  child: Row(
+                    children: [
+                      // score circle
+                      Container(
+                        width: 48,
+                        height: 48,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: color.withValues(alpha: 0.12),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Text(
+                          '${r.score.toStringAsFixed(0)}${provisional ? '*' : ''}',
+                          style: TextStyle(
+                            color: color,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 17,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              bus?.plateNumber ?? r.busId,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w700, fontSize: 15),
+                            ),
+                            Text(
+                              bus?.operatorName ?? '',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 12.5, color: Colors.black54),
+                            ),
+                          ],
+                        ),
+                      ),
+                      stat(Icons.warning_amber_rounded,
+                          '${r.violationsLast30Days} speeding'),
+                      const SizedBox(width: 18),
+                      stat(Icons.route_outlined, '${r.tripsCounted} rides'),
+                      const SizedBox(width: 18),
+                      // status flag
+                      Container(
+                        width: 104,
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        decoration: BoxDecoration(
+                          color: color.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(iconOf(group), size: 15, color: color),
+                            const SizedBox(width: 4),
+                            Text(
+                              labelOf(group),
+                              style: TextStyle(
+                                color: color,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

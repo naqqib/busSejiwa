@@ -1,11 +1,12 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/models.dart';
 import '../../core/widgets/liquid_glass.dart';
+import '../rating/rating_service.dart';
 
-/// Browse list on the passenger home screen: filter by category, tap a bus
-/// to open its profile. Live / not live is only shown on the admin dashboard.
+/// Browse list: only buses passengers already rode (with a real score).
+/// Any other bus can still be found by typing its plate or scanning its QR.
+/// Live / not live is only shown on the admin dashboard.
 class BrowseBusesSection extends StatefulWidget {
   final void Function(Bus bus) onSelectBus;
   final ValueNotifier<String>? categoryNotifier;
@@ -30,6 +31,7 @@ class _BrowseBusesSectionState extends State<BrowseBusesSection> {
   ];
 
   String _selected = 'All';
+  late final Stream<List<Bus>> _rated = RatingService().streamRatedBuses();
 
   @override
   void initState() {
@@ -67,23 +69,19 @@ class _BrowseBusesSectionState extends State<BrowseBusesSection> {
     }
   }
 
-  Query<Map<String, dynamic>> _buildQuery(String category, {int limit = 12}) {
-    final col = FirebaseFirestore.instance.collection('buses');
+  /// category filter on the rated buses
+  static bool matches(Bus b, String category) {
     switch (category) {
       case 'Express':
-        return col
-            .where('busType', whereIn: ['express', 'charter'])
-            .limit(limit);
+        return b.busType == BusType.express || b.busType == BusType.charter;
       case 'City Bus':
-        return col.where('busType', isEqualTo: 'stage').limit(limit);
+        return b.busType == BusType.stage;
       case 'Rapid Penang':
-        return col
-            .where('operatorId', isEqualTo: 'op_rapid_penang')
-            .limit(limit);
+        return b.operatorId == 'op_rapid_penang';
       case 'Rapid KL':
-        return col.where('operatorId', isEqualTo: 'op_rapid_kl').limit(limit);
+        return b.operatorId == 'op_rapid_kl';
       default:
-        return col.limit(limit);
+        return true;
     }
   }
 
@@ -95,7 +93,6 @@ class _BrowseBusesSectionState extends State<BrowseBusesSection> {
       builder: (_) => _AllBusesSheet(
         initialCategory: _selected,
         filters: _filters,
-        queryBuilder: (cat) => _buildQuery(cat, limit: 80),
         onSelectBus: (bus) {
           Navigator.pop(context);
           widget.onSelectBus(bus);
@@ -113,7 +110,7 @@ class _BrowseBusesSectionState extends State<BrowseBusesSection> {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             const Text(
-              'Browse Malaysian Buses',
+              'Rated Buses',
               style: TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.w800,
@@ -192,8 +189,8 @@ class _BrowseBusesSectionState extends State<BrowseBusesSection> {
           ),
         ),
         const SizedBox(height: 12),
-        StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-          stream: _buildQuery(_selected).snapshots(),
+        StreamBuilder<List<Bus>>(
+          stream: _rated,
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
               return const Padding(
@@ -206,17 +203,17 @@ class _BrowseBusesSectionState extends State<BrowseBusesSection> {
             if (snapshot.hasError) {
               return const Text('Unable to load buses right now.');
             }
-            final buses = (snapshot.data?.docs ?? [])
-                .map(Bus.fromDoc)
-                .toList()
-              ..sort((a, b) => a.plateNumber.compareTo(b.plateNumber));
+            final buses = (snapshot.data ?? const <Bus>[])
+                .where((b) => matches(b, _selected))
+                .take(12)
+                .toList();
 
             if (buses.isEmpty) {
-              return Padding(
-                padding: const EdgeInsets.symmetric(vertical: 16),
+              return const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
                 child: Text(
-                  'No buses found for $_selected.',
-                  style: const TextStyle(color: Color(0xFF5F7A72)),
+                  'No rated buses here yet. Type the plate above or scan the QR in the bus.',
+                  style: TextStyle(color: Color(0xFF5F7A72)),
                 ),
               );
             }
@@ -242,13 +239,11 @@ class _BrowseBusesSectionState extends State<BrowseBusesSection> {
 class _AllBusesSheet extends StatefulWidget {
   final String initialCategory;
   final List<String> filters;
-  final Query<Map<String, dynamic>> Function(String category) queryBuilder;
   final void Function(Bus bus) onSelectBus;
 
   const _AllBusesSheet({
     required this.initialCategory,
     required this.filters,
-    required this.queryBuilder,
     required this.onSelectBus,
   });
 
@@ -258,6 +253,8 @@ class _AllBusesSheet extends StatefulWidget {
 
 class _AllBusesSheetState extends State<_AllBusesSheet> {
   late String _category = widget.initialCategory;
+  // own stream, a stream can only have one listener
+  late final Stream<List<Bus>> _rated = RatingService().streamRatedBuses();
 
   @override
   Widget build(BuildContext context) {
@@ -292,7 +289,7 @@ class _AllBusesSheetState extends State<_AllBusesSheet> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'All Buses',
+                          'Rated Buses',
                           style: TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.w800,
@@ -301,7 +298,7 @@ class _AllBusesSheetState extends State<_AllBusesSheet> {
                         ),
                         SizedBox(height: 2),
                         Text(
-                          'Tap a bus to see its safety score before you board',
+                          'Buses passengers already rated. Search the plate for any other bus.',
                           style: TextStyle(
                             fontSize: 11.5,
                             color: Color(0xFF5F7A72),
@@ -350,8 +347,8 @@ class _AllBusesSheetState extends State<_AllBusesSheet> {
               ),
               const SizedBox(height: 12),
               Expanded(
-                child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                  stream: widget.queryBuilder(_category).snapshots(),
+                child: StreamBuilder<List<Bus>>(
+                  stream: _rated,
                   builder: (context, snapshot) {
                     if (snapshot.connectionState == ConnectionState.waiting) {
                       return const Center(
@@ -365,15 +362,15 @@ class _AllBusesSheetState extends State<_AllBusesSheet> {
                         child: Text('Unable to load buses right now.'),
                       );
                     }
-                    final buses = (snapshot.data?.docs ?? [])
-                        .map(Bus.fromDoc)
-                        .toList()
-                      ..sort((a, b) => a.plateNumber.compareTo(b.plateNumber));
+                    final buses = (snapshot.data ?? const <Bus>[])
+                        .where((b) =>
+                            _BrowseBusesSectionState.matches(b, _category))
+                        .toList();
                     if (buses.isEmpty) {
-                      return Center(
+                      return const Center(
                         child: Text(
-                          'No buses found in $_category.',
-                          style: const TextStyle(color: Color(0xFF5F7A72)),
+                          'No rated buses here yet.',
+                          style: TextStyle(color: Color(0xFF5F7A72)),
                         ),
                       );
                     }

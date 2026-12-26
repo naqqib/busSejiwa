@@ -1,6 +1,6 @@
 import 'speed_zone.dart';
 
-/// Curated Malaysian hospital, school, and high-risk corridor geofences
+/// Curated Malaysian hospital and school speed-limit zones
 /// used as an offline fallback when OpenStreetMap POIs are unmapped.
 const List<SpeedZone> defaultMalaysianZones = [
   SpeedZone(
@@ -45,16 +45,6 @@ const List<SpeedZone> defaultMalaysianZones = [
     activeLimitKmh: 30,
     offPeakLimitKmh: 50,
     activeWindows: malaysianSchoolPeakWindows,
-    isHighRisk: true,
-  ),
-  SpeedZone(
-    id: 'my_gerik_titiwangsa',
-    name: 'Gerik–Jeli Titiwangsa Curve',
-    type: ZoneType.highRiskCurve,
-    lat: 5.6167,
-    lng: 101.5833,
-    radiusMeters: 600,
-    activeLimitKmh: 50,
     isHighRisk: true,
   ),
 ];

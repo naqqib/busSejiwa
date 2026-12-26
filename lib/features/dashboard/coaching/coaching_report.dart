@@ -25,7 +25,6 @@ class BusReport {
 
   int countOf(Severity s) => violations.where((v) => v.severity == s).length;
 
-  int get highRiskCount => violations.where((v) => v.highRiskZone).length;
 
   double get avgExcess => total == 0
       ? 0
@@ -80,56 +79,38 @@ class BusReport {
     final out = <String>[];
 
     if (total == 0) {
-      out.add('No speeding events were recorded in the last $periodDays days. '
-          'Keep up the current practice and keep monitoring.');
+      out.add('No speeding in the last $periodDays days. Keep it up.');
       if (rating == null || rating!.isProvisional) {
-        out.add('Few trips have been rated for this bus, so the score is still '
-            'provisional. Collect more trips before drawing conclusions.');
+        out.add('Few trips so far, score may still change.');
       }
       return out;
     }
 
     final critical = countOf(Severity.critical);
     if (critical > 0) {
-      out.add('$critical critical event(s) (more than 20 km/h over the limit). '
-          'Review these trips first and discuss them with the drivers who '
-          'operate this bus.');
-    }
-
-    if (highRiskCount > 0 && highRiskCount / total >= 0.4) {
-      out.add('${_pct(highRiskCount)}% of events happened in high-risk zones '
-          '(curves and hills). Brief drivers on slowing down before bends and '
-          'on downhill stretches.');
+      out.add('$critical critical event(s). Talk to the driver first.');
     }
 
     final roads = topRoads;
     if (roads.isNotEmpty &&
         roads.first.value >= 3 &&
         roads.first.value / total >= 0.3) {
-      out.add('Many events cluster on "${roads.first.key}" '
-          '(${roads.first.value} events). Consider a targeted briefing or a '
-          'route review for that stretch.');
+      out.add('Most events on ${roads.first.key}. Slow down there.');
     }
 
     if (avgExcess >= 15) {
-      out.add('The average excess is ${avgExcess.round()} km/h over the limit, '
-          'which is a large margin. Coach drivers to stay within the limit, '
-          'not only to avoid the worst cases.');
+      out.add('Often ${avgExcess.round()} km/h over. Stay within the limit.');
     }
 
     if (total >= 3 && nightCount / total >= 0.5) {
-      out.add('${_pct(nightCount)}% of events happened between 22:00 and '
-          '05:00. Review night schedules and rest breaks, since fatigue can '
-          'contribute to speeding.');
+      out.add('${_pct(nightCount)}% at night (22:00-05:00). Check rest breaks.');
     }
 
     final trend = rating?.trend ?? const <RatingPoint>[];
     if (trend.length >= 2) {
       final change = trend.last.score - trend.first.score;
       if (change <= -5) {
-        out.add('The safety score fell ${change.abs().round()} points across '
-            'the recent trend. Check what changed, for example driver '
-            'rotation, route or schedule.');
+        out.add('Score dropped ${change.abs().round()} points recently.');
       }
     }
 
@@ -140,37 +121,24 @@ class BusReport {
     }
 
     if (out.isEmpty) {
-      out.add('Events are mostly minor. Remind drivers of the posted limits '
-          'and continue monitoring.');
+      out.add('Mostly minor. Remind the driver of the limits.');
     }
     return out;
   }
 
   /// Matches on parts of the penalty name, so it keeps working if the rating
-  /// code renames a penalty (for example highRiskZone -> highRisk).
+  /// code renames a penalty. Speed only: frequency, duration, magnitude.
   static String _penaltyAdvice(String key) {
     final k = key.toLowerCase();
-    if (k.contains('risk')) {
-      return 'The biggest score loss is speeding in high-risk zones. Focus '
-          'on curves and hills.';
-    }
-    if (k.contains('harsh') || k.contains('brak') || k.contains('accel')) {
-      return 'The biggest score loss is harsh braking or acceleration. '
-          'Coach smoother driving.';
-    }
     if (k.contains('magn') || k.contains('excess')) {
-      return 'The biggest score loss is how far above the limit the bus '
-          'goes. Focus on avoiding extreme overspeed.';
+      return 'Biggest loss: going far over the limit.';
     }
     if (k.contains('dur')) {
-      return 'The biggest score loss is time spent over the limit. '
-          'Encourage drivers to correct their speed right after an alert.';
+      return 'Biggest loss: staying over the limit too long. Slow down after an alert.';
     }
     if (k.contains('freq')) {
-      return 'The biggest score loss is how often speeding happens. Short, '
-          'regular reminders about posted limits may help.';
+      return 'Biggest loss: speeding too often.';
     }
-    return 'Review the score explanation to see which behaviour costs the '
-        'most points.';
+    return 'See which part costs the most points.';
   }
 }

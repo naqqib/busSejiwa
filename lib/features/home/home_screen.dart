@@ -1105,7 +1105,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   const SnackBar(
                                     content: Text(
-                                      'Seeded 10 demo buses (5 Rapid + 5 express)!',
+                                      'Seeded 3 demo buses (2 Rapid Penang + 1 express)!',
                                     ),
                                   ),
                                 );

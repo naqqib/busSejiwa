@@ -5,6 +5,7 @@ import '../../core/services/firestore_service.dart';
 import '../../core/services/seed_data_service.dart';
 import '../rating/rating_engine.dart';
 import '../rating/rating_service.dart';
+import 'demo_route.dart';
 import 'east_west_highway.dart';
 import 'gps_trace_simulator.dart';
 import 'trace_analyzer.dart';
@@ -12,11 +13,14 @@ import 'trace_analyzer.dart';
 /// which bus gets which driver type
 class SimulatedBusPlan {
   const SimulatedBusPlan(this.busId, this.profile, this.trips,
-      {this.poorGpsTrips = 0});
+      {this.poorGpsTrips = 0, this.penang = false});
 
   final String busId;
   final DriverProfile profile;
   final int trips;
+
+  /// rapid penang bus = drive Komtar <-> Sg Nibong instead of the highway
+  final bool penang;
 
   /// extra trips with bad gps (should be ignored)
   final int poorGpsTrips;
@@ -24,7 +28,7 @@ class SimulatedBusPlan {
 
 /// dev only. makes fake trips for the 3 demo buses, saves them to firestore,
 /// then calculates the ratings.
-/// bus 01 = safe, 02 = moderate, 03 = reckless.
+/// WXY 1234 = safe (highway), PKV 2101 = moderate, PKV 2102 = safe (Penang).
 /// if the bus already has fake trips we skip it so no duplicates
 class RatingTestDataSeeder {
   RatingTestDataSeeder({FirebaseFirestore? firestore, FirebaseAuth? auth})
@@ -36,8 +40,9 @@ class RatingTestDataSeeder {
 
   static const defaultPlan = [
     SimulatedBusPlan('demo_bus_01', DriverProfile.safe, 10, poorGpsTrips: 1),
-    SimulatedBusPlan('demo_bus_02', DriverProfile.moderate, 8),
-    SimulatedBusPlan('demo_bus_03', DriverProfile.reckless, 6),
+    // the 2 Rapid Penang demo buses
+    SimulatedBusPlan('demo_bus_04', DriverProfile.moderate, 8, penang: true),
+    SimulatedBusPlan('demo_bus_05', DriverProfile.safe, 10, penang: true),
   ];
 
   /// spread the trips over 60 days so time decay shows
@@ -73,7 +78,9 @@ class RatingTestDataSeeder {
         final start = DateTime(day.year, day.month, day.day, n.isEven ? 8 : 20);
 
         final trace = GpsTraceSimulator(
-          route: n.isEven ? eastWestHighwayGerikToJeli : eastWestHighwayJeliToGerik,
+          route: p.penang
+              ? (n.isEven ? penangSentralToSgNibongRoute : _penangBack)
+              : (n.isEven ? eastWestHighwayGerikToJeli : eastWestHighwayJeliToGerik),
           profile: p.profile,
           start: start,
           seed: 1000 * (b + 1) + n,
@@ -96,6 +103,9 @@ class RatingTestDataSeeder {
 
     return RatingService(db: service).refreshAll(plan.map((p) => p.busId));
   }
+
+  static final _penangBack =
+      penangSentralToSgNibongRoute.reversed('Sungai Nibong → Komtar');
 
   static String _tripId(String busId, int n) =>
       'sim_${busId}_${n.toString().padLeft(2, '0')}';

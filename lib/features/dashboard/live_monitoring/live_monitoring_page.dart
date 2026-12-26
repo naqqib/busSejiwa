@@ -1,7 +1,6 @@
 import 'dart:async';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:cloud_firestore/cloud_firestore.dart' show GeoPoint;
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,7 +12,6 @@ import '../../rating/rating_service.dart';
 import '../dashboard_service.dart';
 import '../theme/dashboard_theme.dart';
 import '../widgets/speed_limit_sign.dart';
-import 'live_demo_simulator.dart';
 
 /// Live Bus Monitoring (proposal 5.1).
 ///
@@ -31,7 +29,7 @@ class LiveMonitoringPage extends StatefulWidget {
 class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
   final _db = FirestoreService();
   final _map = MapController();
-  final _sim = LiveDemoSimulator();
+  // one simulator per demo bus, all run at the same time
 
   late final Stream<List<Trip>> _tripsStream = _db.streamActiveTrips();
   late final Stream<List<Violation>> _violationsStream =
@@ -43,6 +41,25 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
 
   Timer? _tick;
   String? _selectedBusId;
+
+  // Malaysia box (same as LiveTrips.inMalaysia), map can't leave it
+  static final _malaysia = LatLngBounds(
+    const LatLng(0.8, 99.5),
+    const LatLng(7.6, 119.5),
+  );
+
+  // made once, so the map doesn't see an "option change" every rebuild
+  late final MapOptions _mapOptions = MapOptions(
+    initialCenter: const LatLng(4.2, 109.5), // middle of Malaysia
+    initialZoom: 5.5,
+    minZoom: 5,
+    maxZoom: 18,
+    // can't drag the view out of Malaysia
+    cameraConstraint: CameraConstraint.containCenter(bounds: _malaysia),
+    interactionOptions: const InteractionOptions(
+      flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+    ),
+  );
 
   @override
   void initState() {
@@ -56,7 +73,6 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
   @override
   void dispose() {
     _tick?.cancel();
-    _sim.stop();
     super.dispose();
   }
 
@@ -78,31 +94,16 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
 
   void _focus(GeoPoint? p, String busId) {
     setState(() => _selectedBusId = busId);
-    if (p != null) _map.move(LatLng(p.latitude, p.longitude), 13);
-  }
-
-  void _centerOn(List<LatLng> points) {
-    if (points.isEmpty) return;
-    final lat = points.map((p) => p.latitude).reduce((a, b) => a + b) /
-        points.length;
-    final lng = points.map((p) => p.longitude).reduce((a, b) => a + b) /
-        points.length;
-    _map.move(LatLng(lat, lng), points.length == 1 ? 13 : 10);
-  }
-
-  Future<void> _toggleDemo() async {
-    try {
-      if (_sim.running) {
-        await _sim.stop();
-      } else {
-        await _sim.start(busId: 'demo_bus_03');
-      }
-      if (mounted) setState(() {});
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Demo failed: $e')));
+    if (p != null && LiveTrips.inMalaysia(p)) {
+      _map.move(LatLng(p.latitude, p.longitude), 13);
     }
+  }
+
+  /// Zoom back so the whole of Malaysia fits on screen.
+  void _centerMalaysia() {
+    _map.fitCamera(
+      CameraFit.bounds(bounds: _malaysia, padding: const EdgeInsets.all(24)),
+    );
   }
 
   // --------------------------------------------------------------- build
@@ -147,14 +148,23 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
     final live = LiveTrips.byBus(trips)
       ..removeWhere((busId, _) => !_canSee(busById[busId]));
 
-    final visibleBuses = buses.where(_canSee).toList()
+    // only buses in use: already rated, or a passenger is on it now
+    final visibleBuses = buses
+        .where(_canSee)
+        .where((b) =>
+            live.containsKey(b.id) ||
+            (ratingById[b.id]?.tripsCounted ?? 0) > 0)
+        .toList()
       ..sort((a, b) {
         final al = live.containsKey(a.id), bl = live.containsKey(b.id);
         if (al != bl) return al ? -1 : 1;
         return a.plateNumber.compareTo(b.plateNumber);
       });
+    // only alerts inside Malaysia (skip emulator / bad GPS)
     final alerts = violations
+        .where((v) => busById.containsKey(v.busId)) // skip deleted buses
         .where((v) => _canSee(busById[v.busId]))
+        .where((v) => LiveTrips.inMalaysia(v.location))
         .take(20)
         .toList();
 
@@ -176,7 +186,7 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
       builder: (context, c) {
         if (c.maxWidth >= 1000) {
           return Padding(
-            padding: const EdgeInsets.all(16),
+            padding: EdgeInsets.zero,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -188,7 +198,7 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
           );
         }
         return Padding(
-          padding: const EdgeInsets.all(12),
+          padding: EdgeInsets.zero,
           child: Column(
             children: [
               SizedBox(height: 380, child: mapArea),
@@ -208,11 +218,6 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
     required Map<String, Bus> busById,
     required List<Violation> violations,
   }) {
-    final points = [
-      for (final t in live.values)
-        LatLng(t.lastLocation!.latitude, t.lastLocation!.longitude),
-    ];
-
     final markers = [
       for (final t in live.values)
         _tripMarker(t, busById[t.busId], _currentSeverity(t, violations)),
@@ -236,11 +241,6 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text('Live bus map', style: dashDisplay(size: 17)),
-                    const SizedBox(height: 2),
-                    const Text(
-                      'A bus shows here only while a passenger on it has Live Speed on.',
-                      style: TextStyle(color: DashColors.muted, fontSize: 13),
-                    ),
                   ],
                 ),
                 Row(
@@ -248,23 +248,14 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
                   children: [
                     _CountPill(
                       text: '${live.length} live now',
-                      color: live.isEmpty ? DashColors.muted : Colors.green,
+                      color: live.isEmpty ? DashColors.muted : DashColors.emerald,
                     ),
                     const SizedBox(width: 8),
                     TextButton.icon(
-                      onPressed: points.isEmpty ? null : () => _centerOn(points),
+                      onPressed: _centerMalaysia,
                       icon: const Icon(Icons.my_location, size: 18),
                       label: const Text('Center'),
                     ),
-                    if (kDebugMode) ...[
-                      const SizedBox(width: 4),
-                      OutlinedButton.icon(
-                        onPressed: _toggleDemo,
-                        icon: Icon(_sim.running ? Icons.stop : Icons.play_arrow),
-                        label: Text(
-                            _sim.running ? 'Stop demo bus' : 'Start demo bus'),
-                      ),
-                    ],
                   ],
                 ),
               ],
@@ -277,10 +268,7 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
               children: [
                 FlutterMap(
                   mapController: _map,
-                  options: const MapOptions(
-                    initialCenter: LatLng(4.2105, 101.9758),
-                    initialZoom: 6,
-                  ),
+                  options: _mapOptions,
                   children: [
                     TileLayer(
                       urlTemplate:
@@ -335,7 +323,7 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
   }
 
   Marker _tripMarker(Trip t, Bus? bus, Severity? severity) {
-    final color = severity == null ? Colors.green : severityColorOf(severity);
+    final color = severity == null ? DashColors.emerald : severityColorOf(severity);
     return Marker(
       point: LatLng(t.lastLocation!.latitude, t.lastLocation!.longitude),
       width: 150,
@@ -404,10 +392,8 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
               child: Column(
                 children: [
                   TabBar(
-                    labelColor: DashColors.green,
-                    indicatorColor: DashColors.green,
                     tabs: [
-                      Tab(text: 'Fleet status (${buses.length})'),
+                      Tab(text: 'Buses in use (${buses.length})'),
                       Tab(text: 'Recent alerts (${alerts.length})'),
                     ],
                   ),
@@ -434,7 +420,16 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
     Map<String, Rating> ratingById,
   ) {
     if (buses.isEmpty) {
-      return const Center(child: Text('No buses yet.'));
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'No bus used yet.\nA bus shows here after a passenger scans it and rides.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: DashColors.muted),
+          ),
+        ),
+      );
     }
     return ListView.separated(
       padding: const EdgeInsets.symmetric(vertical: 4),
@@ -451,7 +446,7 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
           leading: CircleAvatar(
             radius: 18,
             backgroundColor:
-                trip != null ? Colors.green : const Color(0xFFE3E8E5),
+                trip != null ? DashColors.emerald : const Color(0xFFE3E8E5),
             child: Icon(
               Icons.directions_bus,
               size: 18,
@@ -465,7 +460,7 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
               const SizedBox(width: 8),
               _CountPill(
                 text: trip != null ? 'Live' : 'Not live',
-                color: trip != null ? Colors.green : DashColors.muted,
+                color: trip != null ? DashColors.emerald : DashColors.muted,
               ),
             ],
           ),
@@ -638,11 +633,11 @@ String severityLabelOf(Severity s) {
 Color severityColorOf(Severity s) {
   switch (s) {
     case Severity.warning:
-      return Colors.amber.shade700;
+      return DashColors.amber;
     case Severity.danger:
-      return Colors.orange.shade800;
+      return DashColors.orange;
     case Severity.critical:
-      return Colors.red;
+      return DashColors.red;
   }
 }
 
@@ -667,8 +662,8 @@ class ScoreBadge extends StatelessWidget {
       return const _CountPill(text: 'Not rated', color: DashColors.muted);
     }
     final color = r.score >= 80
-        ? Colors.green.shade700
-        : (r.score >= 60 ? Colors.amber.shade800 : Colors.red);
+        ? DashColors.emerald
+        : (r.score >= 60 ? DashColors.amber : DashColors.red);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
@@ -753,10 +748,10 @@ class _Legend extends StatelessWidget {
         spacing: 14,
         runSpacing: 4,
         children: [
-          _dot(Colors.green, 'Within limit'),
-          _dot(Colors.amber.shade700, 'Warning (over limit)'),
-          _dot(Colors.orange.shade800, 'Danger (20%+ over)'),
-          _dot(Colors.red, 'Critical (50%+ over)'),
+          _dot(DashColors.emerald, 'Within limit'),
+          _dot(DashColors.amber, 'Warning (over limit)'),
+          _dot(DashColors.orange, 'Danger (20%+ over)'),
+          _dot(DashColors.red, 'Critical (50%+ over)'),
         ],
       ),
     );
