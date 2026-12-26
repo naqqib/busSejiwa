@@ -29,7 +29,6 @@ class LiveMonitoringPage extends StatefulWidget {
 class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
   final _db = FirestoreService();
   final _map = MapController();
-  // one simulator per demo bus, all run at the same time
 
   late final Stream<List<Trip>> _tripsStream = _db.streamActiveTrips();
   late final Stream<List<Violation>> _violationsStream =
@@ -41,6 +40,13 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
 
   Timer? _tick;
   String? _selectedBusId;
+
+  // zoom used when we jump to a bus (street level, not too far)
+  static const double _busZoom = 16;
+  // buses we already auto-zoomed to while they were live
+  final _autoFocused = <String>{};
+  bool _mapReady = false;
+  LatLng? _pendingFocus; // bus to zoom to once the map is ready
 
   // Malaysia box (same as LiveTrips.inMalaysia), map can't leave it
   static final _malaysia = LatLngBounds(
@@ -54,6 +60,12 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
     initialZoom: 5.5,
     minZoom: 5,
     maxZoom: 18,
+    onMapReady: () {
+      _mapReady = true;
+      final p = _pendingFocus;
+      _pendingFocus = null;
+      if (p != null) _map.move(p, _busZoom);
+    },
     // can't drag the view out of Malaysia
     cameraConstraint: CameraConstraint.containCenter(bounds: _malaysia),
     interactionOptions: const InteractionOptions(
@@ -94,9 +106,38 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
 
   void _focus(GeoPoint? p, String busId) {
     setState(() => _selectedBusId = busId);
-    if (p != null && LiveTrips.inMalaysia(p)) {
-      _map.move(LatLng(p.latitude, p.longitude), 13);
+    if (p != null && LiveTrips.inMalaysia(p)) _moveTo(p);
+  }
+
+  void _moveTo(GeoPoint p) {
+    final target = LatLng(p.latitude, p.longitude);
+    if (!_mapReady) {
+      _pendingFocus = target;
+      return;
     }
+    try {
+      _map.move(target, _busZoom);
+    } catch (_) {}
+  }
+
+  // a bus just went live: zoom to it once (unless admin is looking at another live bus)
+  void _autoFocusNewLive(Map<String, Trip> live) {
+    _autoFocused.removeWhere((id) => !live.containsKey(id));
+    final fresh = live.entries
+        .where((e) => !_autoFocused.contains(e.key))
+        .where((e) => e.value.lastLocation != null &&
+            LiveTrips.inMalaysia(e.value.lastLocation!))
+        .toList();
+    if (fresh.isEmpty) return;
+    _autoFocused.addAll(fresh.map((e) => e.key));
+    final busy = _selectedBusId != null && live.containsKey(_selectedBusId);
+    if (busy) return;
+    final pick = fresh.first;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      setState(() => _selectedBusId = pick.key);
+      _moveTo(pick.value.lastLocation!);
+    });
   }
 
   /// Zoom back so the whole of Malaysia fits on screen.
@@ -147,6 +188,7 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
     final ratingById = {for (final r in ratings) r.busId: r};
     final live = LiveTrips.byBus(trips)
       ..removeWhere((busId, _) => !_canSee(busById[busId]));
+    _autoFocusNewLive(live);
 
     // only buses in use: already rated, or a passenger is on it now
     final visibleBuses = buses
@@ -329,7 +371,7 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
       width: 150,
       height: 62,
       child: GestureDetector(
-        onTap: () => setState(() => _selectedBusId = t.busId),
+        onTap: () => _focus(t.lastLocation, t.busId),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

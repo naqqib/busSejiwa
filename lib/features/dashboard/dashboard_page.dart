@@ -197,7 +197,6 @@ class _DashboardPageState extends State<DashboardPage> {
           _TopBar(
             user: widget.user,
             section: section,
-            onOpenAlerts: () => _open(1),
           ),
           if (_index != 0) _PageTitle(section: section),
           Expanded(child: _body()),
@@ -453,12 +452,10 @@ class _TopBar extends StatelessWidget {
   const _TopBar({
     required this.user,
     required this.section,
-    required this.onOpenAlerts,
   });
 
   final AppUser user;
   final _Section section;
-  final VoidCallback onOpenAlerts;
 
   @override
   Widget build(BuildContext context) {
@@ -486,12 +483,6 @@ class _TopBar extends StatelessWidget {
             ),
           ),
           const Spacer(),
-          _RoundIcon(
-            icon: Icons.notifications_none_rounded,
-            tooltip: 'Speeding alerts',
-            onTap: onOpenAlerts,
-          ),
-          const SizedBox(width: 8),
           _RoundIcon(
             icon: Icons.logout_rounded,
             tooltip: 'Log out',
@@ -1232,4 +1223,3 @@ class _BroadcastPageState extends State<_BroadcastPage> {
     );
   }
 }
-
