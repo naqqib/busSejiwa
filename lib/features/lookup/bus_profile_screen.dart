@@ -7,6 +7,7 @@ import '../../core/utils/app_transitions.dart';
 import '../../core/widgets/liquid_glass.dart';
 import '../rating/score_explanation_screen.dart'; // Naqqib import for the score explanation screen
 import '../rating/rating_engine.dart';
+import '../rating/widgets/rating_trend_chart.dart'; // naqqib: score trend
 import '../rating/speed_severity.dart'; // naqqib: violation labels
 import '../rating/time_ago.dart'; // naqqib: "2 hours ago"
 import '../speed_alert/active_bus_session_controller.dart';
@@ -319,6 +320,25 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
             label: 'Model',
             value: widget.bus.model,
           ),
+          Divider(
+            height: 20,
+            color: EmeraldPalette.teal.withValues(alpha: 0.14),
+          ),
+          // permit + inspection (proposal 5.1), demo values until APAD data is linked
+          _InfoRow(
+            icon: Icons.verified_rounded,
+            label: 'Permit',
+            value: widget.bus.permitStatus ?? 'Not available',
+          ),
+          Divider(
+            height: 20,
+            color: EmeraldPalette.teal.withValues(alpha: 0.14),
+          ),
+          _InfoRow(
+            icon: Icons.build_circle_rounded,
+            label: 'Inspection',
+            value: widget.bus.inspectionStatus ?? 'Not available',
+          ),
         ],
       ),
     );
@@ -474,6 +494,18 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
                   ),
                 ],
               ),
+              // naqqib: score trend over the last few updates
+              const SizedBox(height: 14),
+              const Text(
+                'Score trend',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: EmeraldPalette.deep,
+                ),
+              ),
+              const SizedBox(height: 8),
+              RatingTrendChart(points: rating.trend, height: 110),
               // Naqqib: why this score button
               Align(
                 alignment: Alignment.centerRight,

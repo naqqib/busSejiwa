@@ -169,7 +169,7 @@ class ScoreExplanation {
           'Counts after ${config.graceNormalSec} s – ${config.graceExpresswaySec ~/ 60} min',
         'Last ${config.windowDays} days',
         'Half weight every ${config.halfLifeDays.toStringAsFixed(0)} days',
-        if (excluded != null) excluded,
+        ?excluded,
       ];
 
   /// from the saved rating only

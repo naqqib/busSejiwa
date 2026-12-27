@@ -158,7 +158,7 @@ class _BrowseBusesSectionState extends State<BrowseBusesSection> {
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             itemCount: _filters.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            separatorBuilder: (_, _) => const SizedBox(width: 8),
             itemBuilder: (context, index) {
               final label = _filters[index];
               final isSelected = label == _selected;
@@ -222,7 +222,7 @@ class _BrowseBusesSectionState extends State<BrowseBusesSection> {
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               itemCount: buses.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 10),
+              separatorBuilder: (_, _) => const SizedBox(height: 10),
               itemBuilder: (context, index) => _BusListTile(
                 bus: buses[index],
                 onTap: () => widget.onSelectBus(buses[index]),
@@ -322,7 +322,7 @@ class _AllBusesSheetState extends State<_AllBusesSheet> {
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   itemCount: widget.filters.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 8),
+                  separatorBuilder: (_, _) => const SizedBox(width: 8),
                   itemBuilder: (context, index) {
                     final label = widget.filters[index];
                     final isSelected = label == _category;
@@ -376,7 +376,7 @@ class _AllBusesSheetState extends State<_AllBusesSheet> {
                     }
                     return ListView.separated(
                       itemCount: buses.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 10),
+                      separatorBuilder: (_, _) => const SizedBox(height: 10),
                       itemBuilder: (_, i) => _BusListTile(
                         bus: buses[i],
                         onTap: () => widget.onSelectBus(buses[i]),

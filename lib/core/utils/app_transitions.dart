@@ -58,8 +58,8 @@ class BubblePageRoute<T> extends PageRouteBuilder<T> {
       : super(
           transitionDuration: const Duration(milliseconds: 380),
           reverseTransitionDuration: const Duration(milliseconds: 260),
-          pageBuilder: (_, __, ___) => page,
-          transitionsBuilder: (_, animation, __, child) {
+          pageBuilder: (_, _, _) => page,
+          transitionsBuilder: (_, animation, _, child) {
             final fade = CurvedAnimation(
               parent: animation,
               curve: Curves.easeOutCubic,

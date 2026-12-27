@@ -93,6 +93,7 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
   double? _liveScore; // bus score, updates during the ride
   double? _startScore; // bus score when this ride started
   bool _rideCountsNow = false; // ride passed 1.5 min + 1 km
+  final List<int> _alertDelaysMs = []; // GPS fix -> alert shown (latency)
   bool _isMapReady = false;
   bool _hasGpsFix = false;
   bool _receivedLiveStreamFix = false;
@@ -981,6 +982,11 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
         activeBus != null &&
         update.alertToTrigger != null) {
       final plate = activeBus.plateNumber;
+      // alert latency: time from the GPS fix to the alert (proposal outcome 2)
+      final delayMs =
+          DateTime.now().difference(timestamp ?? DateTime.now()).inMilliseconds;
+      if (delayMs >= 0 && delayMs < 60000) _alertDelaysMs.add(delayMs);
+      debugPrint('[LiveAlert] alert delay ${delayMs}ms');
       debugPrint(
         '[LiveAlert] Speed violation triggered: bus=$plate severity=${update.alertToTrigger} speed=${update.smoothedSpeedKmh.toStringAsFixed(1)} limit=${resolved.effectiveLimitKmh.toStringAsFixed(0)} muted=${_feedbackService.isMuted}',
       );
@@ -1944,6 +1950,16 @@ class _LiveSpeedScreenState extends State<LiveSpeedScreen>
                                   fontFeatures: [FontFeature.tabularFigures()],
                                 ),
                               ),
+                              if (_alertDelaysMs.isNotEmpty) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Alert delay: last ${_alertDelaysMs.last} ms • avg ${(_alertDelaysMs.reduce((a, b) => a + b) / _alertDelaysMs.length).round()} ms (${_alertDelaysMs.length} alerts)',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    color: Color(0xFF64748B),
+                                  ),
+                                ),
+                              ],
                               if (activeDetailNote != null) ...[
                                 const SizedBox(height: 2),
                                 Text(

@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -156,7 +155,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       }
                       return ListView.separated(
                         itemCount: docs.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 10),
+                        separatorBuilder: (_, _) => const SizedBox(height: 10),
                         itemBuilder: (context, index) {
                           final data = docs[index].data();
                           final title = (data['title'] as String?) ?? 'Notice';
@@ -297,6 +296,7 @@ class _HomeScreenState extends State<HomeScreen> {
       }
 
       await _recordRecentPlate(bus.plateNumber);
+      if (!mounted) return;
 
       Navigator.push(
         context,
@@ -336,6 +336,7 @@ class _HomeScreenState extends State<HomeScreen> {
       }
 
       await _recordRecentPlate(bus.plateNumber);
+      if (!mounted) return;
 
       _homeSearchController.clear();
       Navigator.push(
@@ -351,15 +352,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void _openPlateLookup([String category = 'All']) {
-    _browseCategory.value = category;
-    setState(() => _selectedTab = 1);
-  }
-
-  void _showComingSoon(String feature) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text('$feature module coming soon!')));
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -983,16 +975,16 @@ class _HomeScreenState extends State<HomeScreen> {
                             onPressed: () async {
                               try {
                                 await SeedDataService().seedDemoData();
-                                if (!mounted) return;
+                                if (!context.mounted) return;
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   const SnackBar(
                                     content: Text(
-                                      'Seeded 3 demo buses (2 Rapid Penang + 1 express)!',
+                                      'Seeded 5 demo buses (3 Rapid Penang + 2 express)!',
                                     ),
                                   ),
                                 );
                               } catch (e) {
-                                if (!mounted) return;
+                                if (!context.mounted) return;
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(content: Text('Seed failed: $e')),
                                 );
@@ -1574,71 +1566,6 @@ class _ExpressBusHeroPainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
-/// Liquid Glass Nav Item with active frosted emerald capsule glow
-class _NavItem extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final bool active;
-  final VoidCallback onTap;
-
-  const _NavItem({
-    required this.icon,
-    required this.label,
-    required this.active,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final color = active
-        ? const Color(0xFF047857)
-        : const Color(0xFF0B2E26).withValues(alpha: 0.52);
-
-    return TactileTap(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(22),
-          gradient: active
-              ? LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    const Color(0xFF10B981).withValues(alpha: 0.22),
-                    const Color(0xFF34D399).withValues(alpha: 0.12),
-                  ],
-                )
-              : null,
-          border: active
-              ? Border.all(
-                  color: Colors.white.withValues(alpha: 0.8),
-                  width: 1.1,
-                )
-              : null,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, color: color, size: 23),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-                color: color,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _AccountStat extends StatelessWidget {
   final String value;
   final String label;
@@ -1731,7 +1658,7 @@ class _ProfileInfoTile extends StatelessWidget {
               ],
             ),
           ),
-          if (trailing != null) trailing!,
+          ?trailing,
         ],
       ),
     );
@@ -1785,7 +1712,7 @@ class _HomeWalkthroughOverlay extends StatelessWidget {
               top: cardBelow && targetRect != null
                   ? (targetRect.bottom + 14).clamp(80.0, screenHeight - 230)
                   : null,
-              bottom: !cardBelow && targetRect != null
+              bottom: !cardBelow
                   ? (screenHeight - targetRect.top + 14).clamp(
                       110.0,
                       screenHeight - 230,

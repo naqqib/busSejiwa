@@ -476,7 +476,7 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
     return ListView.separated(
       padding: const EdgeInsets.symmetric(vertical: 4),
       itemCount: buses.length,
-      separatorBuilder: (_, __) => const Divider(height: 1),
+      separatorBuilder: (_, _) => const Divider(height: 1),
       itemBuilder: (_, i) {
         final bus = buses[i];
         final trip = live[bus.id];
@@ -535,7 +535,7 @@ class _LiveMonitoringPageState extends State<LiveMonitoringPage> {
     return ListView.separated(
       padding: const EdgeInsets.symmetric(vertical: 4),
       itemCount: alerts.length,
-      separatorBuilder: (_, __) => const Divider(height: 1),
+      separatorBuilder: (_, _) => const Divider(height: 1),
       itemBuilder: (_, i) {
         final v = alerts[i];
         final color = severityColorOf(v.severity);
