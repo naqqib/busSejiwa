@@ -646,7 +646,8 @@ class _OverviewPageState extends State<_OverviewPage> {
                           const SizedBox(height: 22),
                           // live map + fleet status + alerts
                           SizedBox(
-                            height: 640,
+                            // taller when the map sits above the list (narrow window)
+                            height: c.maxWidth >= 1000 ? 640 : 1100,
                             child: LiveMonitoringPage(user: widget.user),
                           ),
                         ],

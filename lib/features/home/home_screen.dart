@@ -15,6 +15,7 @@ import '../lookup/bus_profile_screen.dart';
 import '../lookup/bus_search_overlay.dart';
 import '../lookup/plate_lookup_screen.dart';
 import '../lookup/qr_scan_screen.dart';
+import '../rating/time_ago.dart'; // naqqib: "5 min ago"
 import '../test_data/rating_test_data_seeder.dart'; // Naqqib import for the rating test data seeder
 import 'quick_check_section.dart';
 
@@ -86,6 +87,15 @@ class _HomeScreenState extends State<HomeScreen> {
     if (updated.length > 5) updated.removeLast();
 
     await prefs.setStringList(_historyKey, updated);
+  }
+
+  // "27 Dec, 3:05 PM"
+  String _sentDate(DateTime t) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    final h = t.hour % 12 == 0 ? 12 : t.hour % 12;
+    final m = t.minute.toString().padLeft(2, '0');
+    final ampm = t.hour < 12 ? 'AM' : 'PM';
+    return '${t.day} ${months[t.month - 1]}, $h:$m $ampm';
   }
 
   void _openAnnouncementsSheet(BuildContext context) {
@@ -162,6 +172,9 @@ class _HomeScreenState extends State<HomeScreen> {
                           final message = (data['message'] as String?) ?? '';
                           final priority =
                               (data['priority'] as String?) ?? 'info';
+                          // serverTimestamp is null for a split second after sending
+                          final sentAt =
+                              (data['createdAt'] as Timestamp?)?.toDate();
                           final color = priority == 'urgent'
                               ? Colors.redAccent
                               : priority == 'warning'
@@ -214,6 +227,27 @@ class _HomeScreenState extends State<HomeScreen> {
                                     fontSize: 13,
                                     color: Color(0xFF3E564F),
                                   ),
+                                ),
+                                // when admin sent it
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.schedule_rounded,
+                                      size: 13,
+                                      color: Color(0xFF7A918A),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      sentAt == null
+                                          ? 'Just now'
+                                          : '${_sentDate(sentAt)} • ${timeAgo(sentAt)}',
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        color: Color(0xFF7A918A),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),

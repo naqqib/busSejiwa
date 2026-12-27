@@ -38,46 +38,12 @@ String pdfSafe(String s) {
 }
 
 // ------------------------------------------------------------------ colours
-// same family as the dashboard theme
+// formal look: black text, grey lines, light grey table headers only
 
-final _teal = PdfColor.fromHex('#1F6E5C');
-final _tealDark = PdfColor.fromHex('#0B2E26');
-final _tint = PdfColor.fromHex('#E6F7F1');
-final _paper = PdfColor.fromHex('#F4F7F6');
-final _line = PdfColor.fromHex('#E3EBE8');
-final _ink = PdfColor.fromHex('#0B2E26');
-final _muted = PdfColor.fromHex('#6B7D77');
-final _onTeal = PdfColor.fromHex('#CFE7E0');
-
-final _good = PdfColor.fromHex('#16A34A');
-final _goodTint = PdfColor.fromHex('#E8F6EE');
-final _moderate = PdfColor.fromHex('#D97706');
-final _moderateTint = PdfColor.fromHex('#FEF5E7');
-final _caution = PdfColor.fromHex('#DC2626');
-final _cautionTint = PdfColor.fromHex('#FDECEC');
-final _unrated = PdfColor.fromHex('#9AA8A3');
-
-final _warning = PdfColor.fromHex('#F59E0B');
-final _danger = PdfColor.fromHex('#F97316');
-final _critical = PdfColor.fromHex('#EF4444');
-
-PdfColor _bandColor(double score) =>
-    score >= 80 ? _good : (score >= 60 ? _moderate : _caution);
-
-PdfColor _bandTint(double score) =>
-    score >= 80 ? _goodTint : (score >= 60 ? _moderateTint : _cautionTint);
-
-PdfColor _sevColor(Severity s) => switch (s) {
-      Severity.warning => _warning,
-      Severity.danger => _danger,
-      Severity.critical => _critical,
-    };
-
-String _sevLabel(Severity s) => switch (s) {
-      Severity.warning => 'Warning',
-      Severity.danger => 'Danger',
-      Severity.critical => 'Critical',
-    };
+final _ink = PdfColors.black;
+final _muted = PdfColor.fromHex('#555555');
+final _line = PdfColor.fromHex('#9E9E9E');
+final _headFill = PdfColor.fromHex('#EEEEEE');
 
 const _months = [
   'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
@@ -88,6 +54,12 @@ String _niceDateTime(DateTime t) =>
     '${_niceDate(t)}, ${t.hour.toString().padLeft(2, '0')}:'
     '${t.minute.toString().padLeft(2, '0')}';
 
+String _scoreText(Rating? r) => r == null
+    ? 'Not rated yet'
+    : '${r.score.toStringAsFixed(1)}${r.isProvisional ? '*' : ''}';
+
+String _overText(double kmh) => '+${kmh.round()} km/h';
+
 // ------------------------------------------------------------ small pieces
 
 pw.Widget _t(
@@ -96,7 +68,6 @@ pw.Widget _t(
   bool bold = false,
   PdfColor? color,
   pw.TextAlign? align,
-  double? lineSpacing,
 }) =>
     pw.Text(
       pdfSafe(s),
@@ -105,310 +76,144 @@ pw.Widget _t(
         fontSize: size,
         fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
         color: color ?? _ink,
-        lineSpacing: lineSpacing,
+        lineSpacing: 1.5,
       ),
     );
 
-/// teal title band at the top of the first page
-pw.Widget _banner({
-  required String kicker,
-  required String title,
-  String? subtitle,
-  required List<String> meta,
-}) {
+/// report title + a line under it, like a letterhead
+pw.Widget _header(String title) {
   return pw.Container(
-    padding: const pw.EdgeInsets.fromLTRB(20, 18, 20, 18),
+    padding: const pw.EdgeInsets.only(bottom: 6),
     decoration: pw.BoxDecoration(
-      color: _teal,
-      borderRadius: pw.BorderRadius.circular(10),
+      border: pw.Border(bottom: pw.BorderSide(color: _ink, width: 1.2)),
     ),
     child: pw.Row(
-      crossAxisAlignment: pw.CrossAxisAlignment.start,
+      crossAxisAlignment: pw.CrossAxisAlignment.end,
       children: [
         pw.Expanded(
           child: pw.Column(
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
-              _t(kicker.toUpperCase(), size: 8, bold: true, color: _onTeal),
-              pw.SizedBox(height: 4),
-              _t(title, size: 22, bold: true, color: PdfColors.white),
-              if (subtitle != null && subtitle.isNotEmpty) ...[
-                pw.SizedBox(height: 3),
-                _t(subtitle, size: 10.5, color: _onTeal),
-              ],
+              _t('BUSSEJIWA', size: 9, bold: true, color: _muted),
+              pw.SizedBox(height: 2),
+              _t(title.toUpperCase(), size: 16, bold: true),
             ],
           ),
         ),
-        pw.SizedBox(width: 16),
-        pw.Column(
-          crossAxisAlignment: pw.CrossAxisAlignment.end,
-          children: [
-            for (final m in meta)
-              pw.Padding(
-                padding: const pw.EdgeInsets.only(bottom: 2),
-                child: _t(m, size: 9, color: PdfColors.white),
-              ),
-          ],
-        ),
+        _t('Bus Safety Monitoring System', size: 8.5, color: _muted),
       ],
     ),
   );
 }
 
-/// heading with a short teal bar in front
+/// numbered section heading, e.g. "1. Summary"
 pw.Widget _section(String title, {String? note}) {
   return pw.Padding(
-    padding: const pw.EdgeInsets.only(top: 20, bottom: 8),
+    padding: const pw.EdgeInsets.only(top: 16, bottom: 6),
     child: pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: [
-        pw.Row(
+        _t(title, size: 11.5, bold: true),
+        if (note != null) _t(note, size: 8.5, color: _muted),
+      ],
+    ),
+  );
+}
+
+/// two-column table: label on the left, value on the right
+pw.Widget _kvTable(List<(String, String)> rows) {
+  return pw.Table(
+    border: pw.TableBorder.all(color: _line, width: 0.6),
+    columnWidths: const {
+      0: pw.FixedColumnWidth(170),
+      1: pw.FlexColumnWidth(),
+    },
+    children: [
+      for (final r in rows)
+        pw.TableRow(
           children: [
-            pw.Container(width: 3, height: 13, color: _teal),
-            pw.SizedBox(width: 7),
-            _t(title, size: 13, bold: true),
+            pw.Container(
+              color: _headFill,
+              padding: const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+              child: _t(r.$1, size: 9, bold: true),
+            ),
+            pw.Padding(
+              padding: const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+              child: _t(r.$2, size: 9),
+            ),
           ],
         ),
-        if (note != null) ...[
-          pw.SizedBox(height: 3),
-          pw.Padding(
-            padding: const pw.EdgeInsets.only(left: 10),
-            child: _t(note, size: 8.5, color: _muted),
-          ),
-        ],
-      ],
-    ),
-  );
-}
-
-/// one figure in a row of figures
-typedef _Kpi = (String value, String label, PdfColor? color);
-
-/// row of figures, equal widths, gaps only between them
-pw.Widget _kpiRow(List<_Kpi> items) => pw.Row(
-      children: [
-        for (var i = 0; i < items.length; i++) ...[
-          if (i > 0) pw.SizedBox(width: 8),
-          _kpi(items[i].$1, items[i].$2, color: items[i].$3),
-        ],
-      ],
-    );
-
-pw.Widget _kpi(String value, String label, {PdfColor? color}) {
-  return pw.Expanded(
-    child: pw.Container(
-      padding: const pw.EdgeInsets.fromLTRB(12, 10, 10, 10),
-      decoration: pw.BoxDecoration(
-        color: _paper,
-        borderRadius: pw.BorderRadius.circular(8),
-      ),
-      child: pw.Column(
-        crossAxisAlignment: pw.CrossAxisAlignment.start,
-        children: [
-          _t(value, size: 17, bold: true, color: color ?? _ink),
-          pw.SizedBox(height: 2),
-          _t(label, size: 8, color: _muted),
-        ],
-      ),
-    ),
-  );
-}
-
-/// soft green box with plain-language help
-pw.Widget _infoBox(String title, List<String> lines) {
-  return pw.Container(
-    width: double.infinity,
-    margin: const pw.EdgeInsets.only(top: 14),
-    padding: const pw.EdgeInsets.all(12),
-    decoration: pw.BoxDecoration(
-      color: _tint,
-      borderRadius: pw.BorderRadius.circular(8),
-    ),
-    child: pw.Column(
-      crossAxisAlignment: pw.CrossAxisAlignment.start,
-      children: [
-        _t(title, size: 9.5, bold: true, color: _tealDark),
-        pw.SizedBox(height: 4),
-        for (final l in lines)
-          pw.Padding(
-            padding: const pw.EdgeInsets.only(top: 2),
-            child: _t(l, size: 8.5, color: _tealDark, lineSpacing: 1.5),
-          ),
-      ],
-    ),
-  );
-}
-
-/// horizontal bar split into coloured parts, with a legend underneath
-pw.Widget _stackBar(List<(int, PdfColor, String)> parts) {
-  final nonZero = parts.where((p) => p.$1 > 0).toList();
-  return pw.Column(
-    crossAxisAlignment: pw.CrossAxisAlignment.start,
-    children: [
-      pw.ClipRRect(
-        horizontalRadius: 5,
-        verticalRadius: 5,
-        child: pw.Container(
-          height: 10,
-          color: _line,
-          child: nonZero.isEmpty
-              ? pw.SizedBox()
-              : pw.Row(
-                  children: [
-                    for (final p in nonZero)
-                      pw.Expanded(
-                        flex: p.$1,
-                        child: pw.Container(color: p.$2),
-                      ),
-                  ],
-                ),
-        ),
-      ),
-      pw.SizedBox(height: 7),
-      pw.Wrap(
-        spacing: 12,
-        runSpacing: 4,
-        children: [
-          for (final p in parts)
-            pw.Row(
-              mainAxisSize: pw.MainAxisSize.min,
-              children: [
-                pw.Container(
-                  width: 7,
-                  height: 7,
-                  decoration: pw.BoxDecoration(
-                    color: p.$2,
-                    shape: pw.BoxShape.circle,
-                  ),
-                ),
-                pw.SizedBox(width: 4),
-                _t('${p.$3} ', size: 8.5, color: _muted),
-                _t('${p.$1}', size: 8.5, bold: true),
-              ],
-            ),
-        ],
-      ),
     ],
   );
 }
 
-/// white panel with a small title, for side-by-side blocks
-pw.Widget _panel(String title, pw.Widget child) {
-  return pw.Container(
-    padding: const pw.EdgeInsets.all(12),
-    decoration: pw.BoxDecoration(
-      border: pw.Border.all(color: _line, width: 1),
-      borderRadius: pw.BorderRadius.circular(8),
-    ),
-    child: pw.Column(
-      crossAxisAlignment: pw.CrossAxisAlignment.start,
-      children: [
-        _t(title, size: 9.5, bold: true),
-        pw.SizedBox(height: 9),
-        child,
-      ],
-    ),
-  );
-}
-
-/// coloured score number, with the band name beside it when [withName]
-pw.Widget _scoreCell(Rating? rating, {bool withName = true}) {
-  if (rating == null) {
-    return _t('Not rated yet', size: 8.5, color: _muted);
-  }
-  final s = rating.score;
-  return pw.Row(
-    mainAxisSize: pw.MainAxisSize.min,
-    children: [
-      pw.Container(
-        padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        decoration: pw.BoxDecoration(
-          color: _bandColor(s),
-          borderRadius: pw.BorderRadius.circular(4),
-        ),
-        child: _t(
-          '${s.round()}${rating.isProvisional ? '*' : ''}',
-          size: 8.5,
-          bold: true,
-          color: PdfColors.white,
-        ),
-      ),
-      if (withName) ...[
-        pw.SizedBox(width: 5),
-        _t(scoreTier(s), size: 8, color: _muted),
-      ],
-    ],
-  );
-}
-
-/// table with a teal header, light zebra rows and lines between rows
+/// normal grid table with a grey header row (header repeats on new pages)
 pw.Widget _table({
   required List<String> headers,
-  required List<List<pw.Widget>> rows,
+  required List<List<String>> rows,
   required Map<int, pw.TableColumnWidth> widths,
   Set<int> numeric = const {},
 }) {
-  pw.Widget head(int i) => pw.Padding(
-        padding: const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+  pw.Widget cell(int i, String s, {bool head = false}) => pw.Padding(
+        padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 4),
         child: _t(
-          headers[i],
-          size: 8,
-          bold: true,
-          color: PdfColors.white,
+          s,
+          size: 8.5,
+          bold: head,
           align: numeric.contains(i) ? pw.TextAlign.right : pw.TextAlign.left,
         ),
-      );
-  pw.Widget cell(int i, pw.Widget w) => pw.Padding(
-        padding: const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 5),
-        child: numeric.contains(i)
-            ? pw.Align(alignment: pw.Alignment.centerRight, child: w)
-            : w,
       );
 
   return pw.Table(
     columnWidths: widths,
-    border: pw.TableBorder(
-      horizontalInside: pw.BorderSide(color: _line, width: 0.6),
-      bottom: pw.BorderSide(color: _line, width: 0.6),
-    ),
+    border: pw.TableBorder.all(color: _line, width: 0.6),
     children: [
       pw.TableRow(
         repeat: true,
-        decoration: pw.BoxDecoration(color: _teal),
+        decoration: pw.BoxDecoration(color: _headFill),
         verticalAlignment: pw.TableCellVerticalAlignment.middle,
-        children: [for (var i = 0; i < headers.length; i++) head(i)],
+        children: [
+          for (var i = 0; i < headers.length; i++) cell(i, headers[i], head: true),
+        ],
       ),
-      for (var r = 0; r < rows.length; r++)
+      for (final row in rows)
         pw.TableRow(
-          decoration: pw.BoxDecoration(
-            color: r.isOdd ? _paper : PdfColors.white,
-          ),
           verticalAlignment: pw.TableCellVerticalAlignment.middle,
-          children: [
-            for (var i = 0; i < rows[r].length; i++) cell(i, rows[r][i]),
-          ],
+          children: [for (var i = 0; i < row.length; i++) cell(i, row[i])],
         ),
     ],
   );
 }
 
-pw.Widget _num(int n, {PdfColor? color}) => _t(
-      '$n',
-      size: 9,
-      bold: n > 0 && color != null,
-      color: n == 0 ? _muted : (color ?? _ink),
+/// plain numbered list: 1. ... 2. ...
+pw.Widget _numbered(List<String> lines) => pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.start,
+      children: [
+        for (var i = 0; i < lines.length; i++)
+          pw.Padding(
+            padding: const pw.EdgeInsets.only(bottom: 3),
+            child: pw.Row(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.SizedBox(width: 18, child: _t('${i + 1}.', size: 9)),
+                pw.Expanded(child: _t(lines[i], size: 9)),
+              ],
+            ),
+          ),
+      ],
     );
 
-pw.Widget _footer(pw.Context ctx, String label) {
+pw.Widget _footer(pw.Context ctx, String label, DateTime generatedAt) {
   return pw.Container(
     margin: const pw.EdgeInsets.only(top: 12),
-    padding: const pw.EdgeInsets.only(top: 6),
+    padding: const pw.EdgeInsets.only(top: 5),
     decoration: pw.BoxDecoration(
-      border: pw.Border(top: pw.BorderSide(color: _line, width: 0.8)),
+      border: pw.Border(top: pw.BorderSide(color: _line, width: 0.6)),
     ),
     child: pw.Row(
       children: [
-        _t('BusSejiwa  |  $label', size: 7.5, color: _muted),
+        _t('BusSejiwa  |  $label  |  Generated ${_niceDateTime(generatedAt)}',
+            size: 7.5, color: _muted),
         pw.Spacer(),
         _t('Page ${ctx.pageNumber} of ${ctx.pagesCount}',
             size: 7.5, color: _muted),
@@ -417,46 +222,22 @@ pw.Widget _footer(pw.Context ctx, String label) {
   );
 }
 
-pw.Widget _bullets(List<String> lines, {PdfColor? color}) => pw.Column(
-      crossAxisAlignment: pw.CrossAxisAlignment.start,
-      children: [
-        for (final l in lines)
-          pw.Padding(
-            padding: const pw.EdgeInsets.only(top: 3),
-            child: pw.Row(
-              crossAxisAlignment: pw.CrossAxisAlignment.start,
-              children: [
-                pw.Container(
-                  width: 4,
-                  height: 4,
-                  margin: const pw.EdgeInsets.only(top: 4, right: 7),
-                  decoration: pw.BoxDecoration(
-                    color: color ?? _teal,
-                    shape: pw.BoxShape.circle,
-                  ),
-                ),
-                pw.Expanded(child: _t(l, size: 9, lineSpacing: 1.5)),
-              ],
-            ),
-          ),
-      ],
-    );
-
-const _bandHelp =
-    'Safety score runs 0-100 (100 = never speeds): Good Safety Record 80+, '
-    'Moderate Risk 60-79, Needs Caution under 60. '
-    '* = provisional, fewer than ${Rating.minTripsForRating} rides counted.';
-const _levelHelp =
-    'Speeding levels: Warning = over the limit, Danger = 20%+ over, '
-    'Critical = 50%+ over.';
-const _sourceHelp =
-    'Speeding is recorded by passengers\' phones on board. The report is '
-    'about buses and operators, not individual drivers.';
+const _notes = [
+  'Safety score runs from 0 to 100, where 100 means the bus never speeds. '
+      'Good Safety Record: 80 and above. Moderate Risk: 60 to 79. '
+      'Needs Caution: below 60.',
+  'A score marked * is provisional, because fewer than '
+      '${Rating.minTripsForRating} rides were counted.',
+  'Speeding levels: Warning = above the limit, Danger = 20% or more above, '
+      'Critical = 50% or more above.',
+  'Speeding is recorded by passengers\' phones on board. This report is about '
+      'buses and operators, not individual drivers.',
+];
 
 class PdfReports {
   // ------------------------------------------------- compliance summary
 
-  /// Overview, buses that need attention, operator ranking (only when the
+  /// Summary, buses that need attention, operator ranking (only when the
   /// report covers more than one operator) and every bus.
   static Future<Uint8List> complianceSummary({
     required List<BusReport> reports,
@@ -513,260 +294,218 @@ class PdfReports {
         .take(12)
         .toList();
 
+    // section numbers move up when the operator table is skipped
+    var n = 0;
+    String sec(String name) => '${++n}. $name';
+
     doc.addPage(
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.fromLTRB(32, 32, 32, 24),
-        footer: (ctx) => _footer(ctx, 'Compliance summary  |  $scopeLabel'),
+        margin: const pw.EdgeInsets.fromLTRB(40, 36, 40, 28),
+        footer: (ctx) => _footer(ctx, 'Compliance Summary', generatedAt),
         build: (ctx) => [
-          _banner(
-            kicker: 'BusSejiwa compliance summary',
-            title: scopeLabel,
-            subtitle: multiOperator
-                ? '${operators.length} operators, ${reports.length} buses'
-                : '${reports.length} buses',
-            meta: [
-              'Last $days days',
-              '${_niceDate(from)} - ${_niceDate(generatedAt)}',
-              'Generated ${_niceDateTime(generatedAt)}',
-            ],
-          ),
-          pw.SizedBox(height: 14),
-
-          // headline figures
-          _kpiRow([
-            ('${reports.length}', 'Buses covered', null),
-            ('$rated', 'Buses rated', null),
+          _header('Compliance Summary Report'),
+          pw.SizedBox(height: 10),
+          _kvTable([
+            ('Scope', scopeLabel),
             (
-              avgScore == null ? '-' : avgScore.toStringAsFixed(1),
-              'Average safety score',
-              avgScore == null ? null : _bandColor(avgScore),
+              'Report period',
+              'Last $days days (${_niceDate(from)} - ${_niceDate(generatedAt)})',
             ),
-            ('$events', 'Speeding events', null),
-            ('$critical', 'Critical events', critical > 0 ? _critical : null),
+            ('Date generated', _niceDateTime(generatedAt)),
+            (
+              'Coverage',
+              multiOperator
+                  ? '${operators.length} operators, ${reports.length} buses'
+                  : '${reports.length} buses',
+            ),
           ]),
-          pw.SizedBox(height: 12),
 
-          // bands and levels side by side
-          pw.Row(
-            crossAxisAlignment: pw.CrossAxisAlignment.start,
-            children: [
-              pw.Expanded(
-                child: _panel(
-                  'Buses by safety score',
-                  _stackBar([
-                    (good, _good, 'Good Safety Record'),
-                    (moderate, _moderate, 'Moderate Risk'),
-                    (needs, _caution, 'Needs Caution'),
-                    (unrated, _unrated, 'Not rated yet'),
-                  ]),
-                ),
-              ),
-              pw.SizedBox(width: 10),
-              pw.Expanded(
-                child: _panel(
-                  'Speeding events by level',
-                  _stackBar([
-                    (critical, _critical, 'Critical'),
-                    (danger, _danger, 'Danger'),
-                    (warning, _warning, 'Warning'),
-                  ]),
-                ),
-              ),
-            ],
-          ),
-          _infoBox('How to read this report',
-              [_bandHelp, _levelHelp, _sourceHelp]),
+          // 1. summary
+          _section(sec('Summary')),
+          _kvTable([
+            ('Buses covered', '${reports.length}'),
+            ('Buses rated', '$rated (not rated yet: $unrated)'),
+            (
+              'Average safety score',
+              avgScore == null
+                  ? '-'
+                  : '${avgScore.toStringAsFixed(1)} / 100 (${scoreTier(avgScore)})',
+            ),
+            (
+              'Buses by safety score',
+              'Good Safety Record: $good   |   Moderate Risk: $moderate   |   '
+                  'Needs Caution: $needs',
+            ),
+            ('Total speeding events', '$events'),
+            (
+              'Events by level',
+              'Critical: $critical   |   Danger: $danger   |   Warning: $warning',
+            ),
+          ]),
 
-          // what to act on first
+          // 2. what to act on first
           _section(
-            'Buses that need attention',
-            note: 'Safety score under 60, or at least one critical event.',
+            sec('Buses That Need Attention'),
+            note: 'Buses with a safety score below 60, or with at least one '
+                'critical event.',
           ),
           if (attention.isEmpty)
-            pw.Container(
-              padding: const pw.EdgeInsets.all(12),
-              decoration: pw.BoxDecoration(
-                color: _goodTint,
-                borderRadius: pw.BorderRadius.circular(8),
-              ),
-              child: _t('No bus needs attention in this period.',
-                  size: 9.5, color: _good, bold: true),
-            )
+            _t('No bus needs attention in this period.', size: 9)
           else
-            for (final r in attention) _attentionCard(r, days, multiOperator),
-
-          // operators (only meaningful with more than one)
-          if (multiOperator)
-            // a plain Column cannot split across pages, so the heading and
-            // the (short) ranking always stay together
-            pw.Column(
-              crossAxisAlignment: pw.CrossAxisAlignment.start,
-              children: [
-            _section(
-              'Operator ranking',
-              note: 'Highest average safety score first. Unrated buses are '
-                  'not counted in the average.',
-            ),
             _table(
               headers: [
-                '#',
-                'Operator',
-                'Buses',
-                'Avg score',
+                'No.',
+                'Bus',
+                'Safety score',
                 'Events',
                 'Critical',
-                'Danger',
-                'Warning',
-                'Avg over',
+                'Worst over',
+                'Recommended action',
               ],
-              numeric: {0, 2, 4, 5, 6, 7, 8},
+              numeric: {0, 3, 4},
               widths: {
-                0: const pw.FixedColumnWidth(22),
-                1: const pw.FlexColumnWidth(3),
-                2: const pw.FlexColumnWidth(1),
-                3: const pw.FlexColumnWidth(1.6),
+                0: const pw.FixedColumnWidth(26),
+                1: const pw.FlexColumnWidth(2.2),
+                2: const pw.FlexColumnWidth(1.6),
+                3: const pw.FlexColumnWidth(1),
                 4: const pw.FlexColumnWidth(1),
-                5: const pw.FlexColumnWidth(1),
-                6: const pw.FlexColumnWidth(1),
-                7: const pw.FlexColumnWidth(1),
-                8: const pw.FlexColumnWidth(1.3),
+                5: const pw.FlexColumnWidth(1.3),
+                6: const pw.FlexColumnWidth(3.6),
               },
               rows: [
-                for (var i = 0; i < operators.length; i++)
+                for (var i = 0; i < attention.length; i++)
                   [
-                    _t('${i + 1}', size: 9, color: _muted),
-                    _t(operators[i].name, size: 9, bold: true),
-                    _num(operators[i].buses),
-                    operators[i].avgScore == null
-                        ? _t('Not rated yet', size: 8.5, color: _muted)
-                        : _t(
-                            operators[i].avgScore!.toStringAsFixed(1),
-                            size: 9,
-                            bold: true,
-                            color: _bandColor(operators[i].avgScore!),
-                          ),
-                    _num(operators[i].events),
-                    _num(operators[i].critical, color: _critical),
-                    _num(operators[i].danger, color: _danger),
-                    _num(operators[i].warning, color: _warning),
-                    _t(
-                      operators[i].events == 0
-                          ? '-'
-                          : '+${operators[i].avgExcess.round()} km/h',
-                      size: 9,
-                    ),
+                    '${i + 1}',
+                    multiOperator && attention[i].operatorName.isNotEmpty
+                        ? '${attention[i].plate}\n${attention[i].operatorName}'
+                        : attention[i].plate,
+                    _scoreText(attention[i].rating),
+                    '${attention[i].total}',
+                    '${attention[i].countOf(Severity.critical)}',
+                    attention[i].total == 0
+                        ? '-'
+                        : _overText(attention[i].maxExcess),
+                    attention[i].recommendations(days).take(2).join(' '),
                   ],
               ],
             ),
+
+          // 3. operators (only when there is more than one)
+          if (multiOperator)
+            // a plain Column cannot split across pages, so the heading and
+            // the (short) table stay together
+            pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                _section(
+                  sec('Operator Ranking'),
+                  note: 'Highest average safety score first. Unrated buses '
+                      'are not counted in the average.',
+                ),
+                _table(
+                  headers: [
+                    'Rank',
+                    'Operator',
+                    'Buses',
+                    'Avg score',
+                    'Events',
+                    'Critical',
+                    'Danger',
+                    'Warning',
+                    'Avg over',
+                  ],
+                  numeric: {0, 2, 3, 4, 5, 6, 7},
+                  widths: {
+                    0: const pw.FixedColumnWidth(30),
+                    1: const pw.FlexColumnWidth(3),
+                    2: const pw.FlexColumnWidth(1),
+                    3: const pw.FlexColumnWidth(1.3),
+                    4: const pw.FlexColumnWidth(1),
+                    5: const pw.FlexColumnWidth(1),
+                    6: const pw.FlexColumnWidth(1),
+                    7: const pw.FlexColumnWidth(1),
+                    8: const pw.FlexColumnWidth(1.3),
+                  },
+                  rows: [
+                    for (var i = 0; i < operators.length; i++)
+                      [
+                        '${i + 1}',
+                        operators[i].name,
+                        '${operators[i].buses}',
+                        operators[i].avgScore == null
+                            ? '-'
+                            : operators[i].avgScore!.toStringAsFixed(1),
+                        '${operators[i].events}',
+                        '${operators[i].critical}',
+                        '${operators[i].danger}',
+                        '${operators[i].warning}',
+                        operators[i].events == 0
+                            ? '-'
+                            : _overText(operators[i].avgExcess),
+                      ],
+                  ],
+                ),
               ],
             ),
 
-          // the full list
+          // 4. the full list
           _section(
-            'All buses',
+            sec('All Buses'),
             note: 'Most speeding events first. Buses nobody has ridden yet '
                 'are listed as "Not rated yet".',
           ),
           _table(
             headers: [
+              'No.',
               'Bus',
+              if (multiOperator) 'Operator',
               'Safety score',
+              'Rating',
               'Events',
               'Critical',
               'Danger',
               'Warning',
-              'Avg over',
             ],
-            numeric: {2, 3, 4, 5, 6},
+            numeric: multiOperator ? {0, 6, 7, 8, 9} : {0, 5, 6, 7, 8},
             widths: {
-              0: const pw.FlexColumnWidth(2.6),
-              1: const pw.FlexColumnWidth(2.6),
-              2: const pw.FlexColumnWidth(1),
-              3: const pw.FlexColumnWidth(1),
-              4: const pw.FlexColumnWidth(1),
-              5: const pw.FlexColumnWidth(1),
-              6: const pw.FlexColumnWidth(1.3),
+              0: const pw.FixedColumnWidth(26),
+              1: const pw.FlexColumnWidth(1.5),
+              if (multiOperator) 2: const pw.FlexColumnWidth(2.4),
+              (multiOperator ? 3 : 2): const pw.FlexColumnWidth(1.3),
+              (multiOperator ? 4 : 3): const pw.FlexColumnWidth(2),
+              (multiOperator ? 5 : 4): const pw.FlexColumnWidth(1),
+              (multiOperator ? 6 : 5): const pw.FlexColumnWidth(1),
+              (multiOperator ? 7 : 6): const pw.FlexColumnWidth(1),
+              (multiOperator ? 8 : 7): const pw.FlexColumnWidth(1),
             },
             rows: [
-              for (final r in sortedBuses)
+              for (var i = 0; i < sortedBuses.length; i++)
                 [
-                  pw.Column(
-                    crossAxisAlignment: pw.CrossAxisAlignment.start,
-                    children: [
-                      _t(r.plate, size: 9, bold: true),
-                      if (multiOperator && r.operatorName.isNotEmpty)
-                        _t(r.operatorName, size: 7.5, color: _muted),
-                    ],
-                  ),
-                  _scoreCell(r.rating),
-                  _num(r.total),
-                  _num(r.countOf(Severity.critical), color: _critical),
-                  _num(r.countOf(Severity.danger), color: _danger),
-                  _num(r.countOf(Severity.warning), color: _warning),
-                  _t(r.total == 0 ? '-' : '+${r.avgExcess.round()} km/h',
-                      size: 9, color: r.total == 0 ? _muted : _ink),
+                  '${i + 1}',
+                  sortedBuses[i].plate,
+                  if (multiOperator) sortedBuses[i].operatorName,
+                  sortedBuses[i].rating == null
+                      ? '-'
+                      : _scoreText(sortedBuses[i].rating),
+                  sortedBuses[i].rating == null
+                      ? 'Not rated yet'
+                      : scoreTier(sortedBuses[i].rating!.score),
+                  '${sortedBuses[i].total}',
+                  '${sortedBuses[i].countOf(Severity.critical)}',
+                  '${sortedBuses[i].countOf(Severity.danger)}',
+                  '${sortedBuses[i].countOf(Severity.warning)}',
                 ],
             ],
           ),
+
+          // notes
+          _section(sec('Notes')),
+          _numbered(_notes),
         ],
       ),
     );
     return doc.save();
-  }
-
-  /// one bus in "Buses that need attention": red edge, figures, first advice
-  static pw.Widget _attentionCard(BusReport r, int days, bool showOperator) {
-    final rating = r.rating;
-    final lowScore = rating != null && rating.score < 60;
-    // red = score under 60, orange = good score but at least one critical event
-    final edge = lowScore ? _caution : _danger;
-    final reason = lowScore ? 'Score under 60' : 'Critical speeding';
-    final facts = [
-      '${r.total} speeding ${r.total == 1 ? 'event' : 'events'}',
-      if (r.countOf(Severity.critical) > 0)
-        '${r.countOf(Severity.critical)} critical',
-      if (r.total > 0) 'worst +${r.maxExcess.round()} km/h',
-      if (r.total > 0) 'top speed ${r.maxSpeed.round()} km/h',
-    ];
-    return pw.Container(
-      margin: const pw.EdgeInsets.only(bottom: 8),
-      padding: const pw.EdgeInsets.fromLTRB(12, 9, 12, 10),
-      decoration: pw.BoxDecoration(
-        color: _paper,
-        border: pw.Border(left: pw.BorderSide(color: edge, width: 3)),
-      ),
-      child: pw.Column(
-        crossAxisAlignment: pw.CrossAxisAlignment.start,
-        children: [
-          pw.Row(
-            children: [
-              _t(r.plate, size: 11, bold: true),
-              if (showOperator && r.operatorName.isNotEmpty) ...[
-                pw.SizedBox(width: 8),
-                _t(r.operatorName, size: 9, color: _muted),
-              ],
-              pw.SizedBox(width: 8),
-              pw.Container(
-                padding:
-                    const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: pw.BoxDecoration(
-                  border: pw.Border.all(color: edge, width: 0.8),
-                  borderRadius: pw.BorderRadius.circular(8),
-                ),
-                child: _t(reason, size: 7.5, bold: true, color: edge),
-              ),
-              pw.Spacer(),
-              _scoreCell(rating),
-            ],
-          ),
-          pw.SizedBox(height: 3),
-          _t(facts.join('   |   '), size: 8.5, color: _muted),
-          pw.SizedBox(height: 2),
-          _bullets(r.recommendations(days).take(2).toList(), color: edge),
-        ],
-      ),
-    );
   }
 
   // --------------------------------------------------- one-bus coaching
@@ -794,6 +533,7 @@ class PdfReports {
             .where((e) => e.value > 0)
             .toList()
           ..sort((a, b) => b.value.compareTo(a.value));
+    final totalLost = penalties.fold<double>(0, (a, e) => a + e.value);
     final trend = rating?.trend ?? const <RatingPoint>[];
     final trendShown =
         trend.length > 12 ? trend.sublist(trend.length - 12) : trend;
@@ -804,311 +544,191 @@ class PdfReports {
       return '${(sec / 60).round()} min';
     }
 
-    final subtitle = [
-      if (r.operatorName.isNotEmpty) r.operatorName,
-      if ((r.bus?.route ?? '').isNotEmpty) r.bus!.route,
-    ].join('  |  ');
+    var n = 0;
+    String sec(String name) => '${++n}. $name';
 
     doc.addPage(
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.fromLTRB(32, 32, 32, 24),
-        footer: (ctx) => _footer(ctx, 'Coaching report  |  ${r.plate}'),
+        margin: const pw.EdgeInsets.fromLTRB(40, 36, 40, 28),
+        footer: (ctx) =>
+            _footer(ctx, 'Coaching Report ${r.plate}', generatedAt),
         build: (ctx) => [
-          _banner(
-            kicker: 'BusSejiwa coaching report',
-            title: r.plate,
-            subtitle: subtitle,
-            meta: [
-              'Last $days days',
-              '${_niceDate(from)} - ${_niceDate(generatedAt)}',
-              'Generated ${_niceDateTime(generatedAt)}',
-            ],
-          ),
-          pw.SizedBox(height: 14),
-
-          // the score, big
-          pw.Container(
-            padding: const pw.EdgeInsets.all(14),
-            decoration: pw.BoxDecoration(
-              color: rating == null ? _paper : _bandTint(rating.score),
-              borderRadius: pw.BorderRadius.circular(10),
-            ),
-            child: pw.Row(
-              children: [
-                pw.Container(
-                  width: 76,
-                  height: 76,
-                  alignment: pw.Alignment.center,
-                  decoration: pw.BoxDecoration(
-                    color: rating == null
-                        ? _unrated
-                        : _bandColor(rating.score),
-                    shape: pw.BoxShape.circle,
-                  ),
-                  child: pw.Column(
-                    mainAxisSize: pw.MainAxisSize.min,
-                    children: [
-                      _t(
-                        rating == null ? '-' : rating.score.toStringAsFixed(0),
-                        size: 26,
-                        bold: true,
-                        color: PdfColors.white,
-                      ),
-                      _t('of 100', size: 7.5, color: PdfColors.white),
-                    ],
-                  ),
-                ),
-                pw.SizedBox(width: 16),
-                pw.Expanded(
-                  child: pw.Column(
-                    crossAxisAlignment: pw.CrossAxisAlignment.start,
-                    children: [
-                      _t('Safety score', size: 8.5, color: _muted),
-                      pw.SizedBox(height: 2),
-                      _t(
-                        rating == null
-                            ? 'Not rated yet'
-                            : scoreTier(rating.score),
-                        size: 17,
-                        bold: true,
-                        color: rating == null
-                            ? _muted
-                            : _bandColor(rating.score),
-                      ),
-                      pw.SizedBox(height: 4),
-                      _t(
-                        rating == null
-                            ? 'Nobody has ridden this bus yet, so it has no score.'
-                            : 'Based on ${rating.tripsCounted} '
-                                '${rating.tripsCounted == 1 ? 'ride' : 'rides'}'
-                                '${rating.isProvisional ? ' (provisional, may still change)' : ''}. '
-                                '100 means the bus never speeds.',
-                        size: 9,
-                        color: _ink,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          pw.SizedBox(height: 12),
-
-          _kpiRow([
-            ('${r.total}', 'Speeding events', null),
+          _header('Driver Coaching Report'),
+          pw.SizedBox(height: 10),
+          _kvTable([
+            ('Bus plate number', r.plate),
+            ('Operator', r.operatorName.isEmpty ? '-' : r.operatorName),
+            ('Route', (r.bus?.route ?? '').isEmpty ? '-' : r.bus!.route),
             (
-              r.total == 0 ? '-' : '+${r.maxExcess.round()} km/h',
-              'Worst over the limit',
-              r.total == 0 ? null : _danger,
+              'Report period',
+              'Last $days days (${_niceDate(from)} - ${_niceDate(generatedAt)})',
             ),
-            (
-              r.total == 0 ? '-' : '${r.maxSpeed.round()} km/h',
-              'Top speed',
-              r.total == 0 ? null : _critical,
-            ),
-            (duration(r.totalDurationSec), 'Time over the limit', null),
+            ('Date generated', _niceDateTime(generatedAt)),
           ]),
 
-          if (r.total > 0) ...[
-            _section('How serious the speeding was'),
-            _stackBar([
-              for (final s in Severity.values.reversed)
-                (r.countOf(s), _sevColor(s), _sevLabel(s)),
-            ]),
-          ],
+          // 1. score
+          _section(sec('Safety Score')),
+          _kvTable([
+            (
+              'Safety score',
+              rating == null
+                  ? 'Not rated yet'
+                  : '${_scoreText(rating)} / 100',
+            ),
+            ('Rating', rating == null ? '-' : scoreTier(rating.score)),
+            (
+              'Rides counted',
+              rating == null
+                  ? '0'
+                  : '${rating.tripsCounted}'
+                      '${rating.isProvisional ? ' (provisional, may still change)' : ''}',
+            ),
+          ]),
 
+          // 2. speeding figures
+          _section(sec('Speeding Summary')),
+          _kvTable([
+            ('Total speeding events', '${r.total}'),
+            (
+              'Events by level',
+              'Critical: ${r.countOf(Severity.critical)}   |   '
+                  'Danger: ${r.countOf(Severity.danger)}   |   '
+                  'Warning: ${r.countOf(Severity.warning)}',
+            ),
+            (
+              'Worst over the limit',
+              r.total == 0 ? '-' : _overText(r.maxExcess),
+            ),
+            (
+              'Average over the limit',
+              r.total == 0 ? '-' : _overText(r.avgExcess),
+            ),
+            ('Top speed', r.total == 0 ? '-' : '${r.maxSpeed.round()} km/h'),
+            ('Total time over the limit', duration(r.totalDurationSec)),
+          ]),
+
+          // 3. where the points went
           if (penalties.isNotEmpty) ...[
             _section(
-              'What costs the most points',
-              note: 'Points taken off the score of 100, biggest first.',
+              sec('Points Deducted'),
+              note: 'Points taken off the full score of 100, largest first.',
             ),
-            _penaltyBars(penalties),
+            _table(
+              headers: ['No.', 'Factor', 'Points deducted'],
+              numeric: {0, 2},
+              widths: {
+                0: const pw.FixedColumnWidth(26),
+                1: const pw.FlexColumnWidth(3),
+                2: const pw.FlexColumnWidth(1.4),
+              },
+              rows: [
+                for (var i = 0; i < penalties.length; i++)
+                  [
+                    '${i + 1}',
+                    penaltyLabel(penalties[i].key),
+                    '-${penalties[i].value.toStringAsFixed(1)}',
+                  ],
+                ['', 'Total deducted', '-${totalLost.toStringAsFixed(1)}'],
+              ],
+            ),
           ],
 
+          // 4. history
           if (trendShown.length >= 2) ...[
-            _section('Safety score over time'),
-            _trendBars(trendShown),
+            _section(sec('Safety Score History')),
+            _table(
+              headers: ['Date', 'Safety score', 'Rating'],
+              numeric: {1},
+              widths: {
+                0: const pw.FlexColumnWidth(2),
+                1: const pw.FlexColumnWidth(1.4),
+                2: const pw.FlexColumnWidth(2.4),
+              },
+              rows: [
+                for (final p in trendShown)
+                  [
+                    _niceDate(p.date),
+                    p.score.toStringAsFixed(1),
+                    scoreTier(p.score.toDouble()),
+                  ],
+              ],
+            ),
           ],
 
+          // 5. when / where
           if (r.total > 0 && (peak.isNotEmpty || r.topRoads.isNotEmpty)) ...[
-            _section('When and where it happens'),
+            _section(sec('Time and Location of Events')),
             pw.Row(
               crossAxisAlignment: pw.CrossAxisAlignment.start,
               children: [
                 pw.Expanded(
-                  child: _panel(
-                    'Busiest hours',
-                    pw.Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        for (final h in peak)
-                          _chip('${h.toString().padLeft(2, '0')}:00',
-                              '${hours[h]}'),
-                      ],
-                    ),
+                  child: _table(
+                    headers: ['Hour of day', 'Events'],
+                    numeric: {1},
+                    widths: {
+                      0: const pw.FlexColumnWidth(2),
+                      1: const pw.FlexColumnWidth(1),
+                    },
+                    rows: [
+                      for (final h in peak)
+                        ['${h.toString().padLeft(2, '0')}:00', '${hours[h]}'],
+                    ],
                   ),
                 ),
-                pw.SizedBox(width: 10),
+                pw.SizedBox(width: 12),
                 pw.Expanded(
-                  child: _panel(
-                    'Roads with the most events',
-                    r.topRoads.isEmpty
-                        ? _t('Road names not recorded.',
-                            size: 8.5, color: _muted)
-                        : pw.Column(
-                            crossAxisAlignment: pw.CrossAxisAlignment.start,
-                            children: [
-                              for (final e in r.topRoads)
-                                pw.Padding(
-                                  padding:
-                                      const pw.EdgeInsets.only(bottom: 4),
-                                  child: pw.Row(
-                                    children: [
-                                      pw.Expanded(
-                                          child: _t(e.key, size: 9)),
-                                      _t('${e.value}',
-                                          size: 9, bold: true),
-                                    ],
-                                  ),
-                                ),
-                            ],
-                          ),
-                  ),
+                  child: r.topRoads.isEmpty
+                      ? _t('Road names not recorded.', size: 9, color: _muted)
+                      : _table(
+                          headers: ['Road', 'Events'],
+                          numeric: {1},
+                          widths: {
+                            0: const pw.FlexColumnWidth(3),
+                            1: const pw.FlexColumnWidth(1),
+                          },
+                          rows: [
+                            for (final e in r.topRoads) [e.key, '${e.value}'],
+                          ],
+                        ),
                 ),
               ],
             ),
           ],
 
-          // advice
-          pw.Container(
-            margin: const pw.EdgeInsets.only(top: 20),
-            padding: const pw.EdgeInsets.all(14),
-            decoration: pw.BoxDecoration(
-              color: _tint,
-              borderRadius: pw.BorderRadius.circular(10),
-            ),
-            child: pw.Column(
-              crossAxisAlignment: pw.CrossAxisAlignment.start,
-              children: [
-                _t('What to tell the driver', size: 12, bold: true,
-                    color: _tealDark),
-                pw.SizedBox(height: 4),
-                _bullets(r.recommendations(days)),
-              ],
-            ),
+          // 6. advice
+          _section(sec('Recommended Actions')),
+          _numbered(r.recommendations(days)),
+
+          // 7. notes
+          _section(sec('Notes')),
+          _numbered(_notes),
+
+          // sign-off
+          pw.SizedBox(height: 24),
+          pw.Row(
+            children: [
+              pw.Expanded(child: _signLine('Reviewed by (Fleet Manager)')),
+              pw.SizedBox(width: 30),
+              pw.Expanded(child: _signLine('Acknowledged by (Driver)')),
+            ],
           ),
-          _infoBox('How to read this report', [_bandHelp, _levelHelp, _sourceHelp]),
         ],
       ),
     );
     return doc.save();
   }
 
-  static pw.Widget _chip(String label, String count) => pw.Container(
-        padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: pw.BoxDecoration(
-          color: _paper,
-          borderRadius: pw.BorderRadius.circular(10),
-        ),
-        child: pw.Row(
-          mainAxisSize: pw.MainAxisSize.min,
-          children: [
-            _t(label, size: 9),
-            pw.SizedBox(width: 5),
-            _t(count, size: 9, bold: true, color: _teal),
-          ],
-        ),
-      );
-
-  static pw.Widget _penaltyBars(List<MapEntry<String, double>> penalties) {
-    final max = penalties.first.value;
-    return pw.Column(
-      children: [
-        for (final e in penalties) _penaltyRow(e, max),
-      ],
-    );
-  }
-
-  static pw.Widget _penaltyRow(MapEntry<String, double> e, double max) {
-    // bar length out of 1000 parts, at least 1 so it always shows
-    var filled = (e.value / max * 1000).round();
-    if (filled < 1) filled = 1;
-    if (filled > 1000) filled = 1000;
-    final rest = 1000 - filled;
-    return pw.Padding(
-            padding: const pw.EdgeInsets.only(bottom: 6),
-            child: pw.Row(
-              children: [
-                pw.SizedBox(width: 150, child: _t(penaltyLabel(e.key), size: 9)),
-                pw.Expanded(
-                  child: pw.ClipRRect(
-                    horizontalRadius: 4,
-                    verticalRadius: 4,
-                    child: pw.Container(
-                      height: 8,
-                      color: _line,
-                      child: pw.Row(
-                        children: [
-                          pw.Expanded(
-                            flex: filled,
-                            child: pw.Container(color: _danger),
-                          ),
-                          if (rest > 0)
-                            pw.Expanded(flex: rest, child: pw.SizedBox()),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                pw.SizedBox(
-                  width: 50,
-                  child: _t('-${e.value.toStringAsFixed(1)}',
-                      size: 9, bold: true, align: pw.TextAlign.right),
-                ),
-              ],
-            ),
-          );
-  }
-
-  /// small column chart: one bar per score point, coloured by band
-  static pw.Widget _trendBars(List<RatingPoint> points) {
-    const chartHeight = 70.0;
-    return pw.Container(
-      padding: const pw.EdgeInsets.fromLTRB(10, 10, 10, 6),
-      decoration: pw.BoxDecoration(
-        border: pw.Border.all(color: _line, width: 1),
-        borderRadius: pw.BorderRadius.circular(8),
-      ),
-      child: pw.Row(
-        crossAxisAlignment: pw.CrossAxisAlignment.end,
+  /// blank line for a signature, with name/date under it
+  static pw.Widget _signLine(String label) => pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
-          for (final p in points)
-            pw.Expanded(
-              child: pw.Padding(
-                padding: const pw.EdgeInsets.symmetric(horizontal: 3),
-                child: pw.Column(
-                  mainAxisSize: pw.MainAxisSize.min,
-                  children: [
-                    _t(p.score.toStringAsFixed(0), size: 7.5, bold: true),
-                    pw.SizedBox(height: 2),
-                    pw.Container(
-                      height: 4 + (chartHeight - 4) * (p.score.clamp(0, 100) / 100),
-                      decoration: pw.BoxDecoration(
-                        color: _bandColor(p.score.toDouble()),
-                        borderRadius: pw.BorderRadius.circular(2),
-                      ),
-                    ),
-                    pw.SizedBox(height: 3),
-                    _t('${p.date.day} ${_months[p.date.month - 1]}',
-                        size: 6.5, color: _muted),
-                  ],
-                ),
-              ),
-            ),
+          pw.SizedBox(height: 28),
+          pw.Container(height: 0.8, color: _ink),
+          pw.SizedBox(height: 3),
+          _t(label, size: 8.5),
+          _t('Name:', size: 8.5, color: _muted),
+          _t('Date:', size: 8.5, color: _muted),
         ],
-      ),
-    );
-  }
+      );
 }
