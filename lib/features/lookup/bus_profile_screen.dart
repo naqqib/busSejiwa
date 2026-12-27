@@ -320,25 +320,6 @@ class _BusProfileScreenState extends State<BusProfileScreen> {
             label: 'Model',
             value: widget.bus.model,
           ),
-          Divider(
-            height: 20,
-            color: EmeraldPalette.teal.withValues(alpha: 0.14),
-          ),
-          // permit + inspection (proposal 5.1), demo values until APAD data is linked
-          _InfoRow(
-            icon: Icons.verified_rounded,
-            label: 'Permit',
-            value: widget.bus.permitStatus ?? 'Not available',
-          ),
-          Divider(
-            height: 20,
-            color: EmeraldPalette.teal.withValues(alpha: 0.14),
-          ),
-          _InfoRow(
-            icon: Icons.build_circle_rounded,
-            label: 'Inspection',
-            value: widget.bus.inspectionStatus ?? 'Not available',
-          ),
         ],
       ),
     );

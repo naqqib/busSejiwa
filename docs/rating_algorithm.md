@@ -102,5 +102,4 @@ One ride, 11 km, one event of 62 km/h in a 30 km/h zone for 17 s, today:
 ## 7. Testing
 
 - `test/rating/rating_engine_test.dart`: every rule above
-- `test/test_data/simulated_traces_test.dart`: simulated East-West Highway trips, safe 100 / moderate 71.9 / reckless 29.3
 - Live test: Android emulator GPS routes and phone rides (Rapid Penang)
