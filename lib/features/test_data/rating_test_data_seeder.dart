@@ -6,7 +6,6 @@ import '../../core/services/seed_data_service.dart';
 import '../rating/rating_engine.dart';
 import '../rating/rating_service.dart';
 import 'demo_route.dart';
-import 'east_west_highway.dart';
 import 'gps_trace_simulator.dart';
 import 'trace_analyzer.dart';
 

@@ -167,13 +167,27 @@ async function main() {
     }
     // score from the same formula as the app, so it matches after the next ride
     const r = rate(trips, violations, nowDate);
+    // past scores for the trend chart: same formula, using only the rides
+    // that had happened by each date (4, 3, 2, 1 weeks ago, then today)
+    const DAY = 24 * 60 * 60 * 1000;
+    const trend = [];
+    for (const weeksAgo of [4, 3, 2, 1]) {
+      const at = new Date(nowDate.getTime() - weeksAgo * 7 * DAY);
+      const past = rate(
+        trips.filter((t) => t.end <= at),
+        violations.filter((v) => v.at <= at),
+        at
+      );
+      if (past.tripsCounted > 0) trend.push({ date: Timestamp.fromDate(at), score: past.score });
+    }
+    trend.push({ date: Timestamp.fromDate(nowDate), score: r.score });
     writes.push([db.collection("ratings").doc(busId), {
       busId,
       score: r.score,
       penalties: r.penalties,
       tripsCounted: r.tripsCounted,
       violationsLast30Days: r.violationsLast30Days,
-      trend: [{ date: Timestamp.fromDate(nowDate), score: r.score }],
+      trend,
       updatedAt: Timestamp.fromDate(nowDate),
     }]);
     console.log(`  ${BUSES[busId].plateNumber}: score ${r.score} (${r.tripsCounted} rides, ${violations.length} speeding)`);

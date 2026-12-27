@@ -467,7 +467,7 @@ class _PlateLookupScreenState extends State<PlateLookupScreen> {
                             categoryNotifier: widget.categoryNotifier,
                             onSelectBus: (bus) async {
                               await _recordRecentPlate(bus.plateNumber);
-                              if (!mounted) return;
+                              if (!context.mounted) return; // builder context, so check this one
                               Navigator.push(
                                 context,
                                 MaterialPageRoute(

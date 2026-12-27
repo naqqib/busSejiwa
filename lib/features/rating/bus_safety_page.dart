@@ -149,7 +149,7 @@ class _BusSafetyPageState extends State<BusSafetyPage> {
                   : ListView.separated(
                       padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
                       itemCount: shown.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 10),
+                      separatorBuilder: (_, _) => const SizedBox(height: 10),
                       itemBuilder: (_, i) => _busTile(shown[i]),
                     ),
             ),

@@ -7,10 +7,11 @@
 ## ✨ Key Features
 
 * **Plate-Number Lookup & QR Scanning:** Search any Malaysian bus plate (case- and space-insensitive) or scan a bus QR code using the live viewfinder scanner (`mobile_scanner`).
-* **Real-Time Safety Ratings:** Live Firestore-backed safety scores (`0–100`) color-coded into **Safe (≥80)**, **Caution (60–79)**, and **High Risk (<60)** tiers, alongside recent speeding violation logs.
+* **Real-Time Safety Ratings:** Live Firestore-backed safety scores (`0–100`) color-coded into **Safe (≥80)**, **Caution (60–79)**, and **Speeding (<60)** tiers, alongside recent speeding violation logs.
 * **Live Quick Check Carousel:** Horizontal peeking carousel on the Home screen streaming real buses and live safety ratings from Cloud Firestore.
 * **Persistent Search History:** Automatically saves the 5 most recently searched bus plates locally via `shared_preferences`.
-* **Demo Fleet:** 10 demo buses (5 Rapid Penang / Rapid KL city buses + 5 express buses). Plates are made up.
+* **Bus Data:** 30 real buses imported once from data.gov.my (no auto sync) + 5 demo buses (PKV 2101, PKV 2102, PKV 2103 Rapid Penang; WXY 1234, WPE 7788 express). Demo plates are made up. Reset with `node scripts/reset_demo_buses.mjs` (run once, never on demo day).
+* **Live Score:** the score drops during the ride after a speeding event (ride must reach 90 s and 1 km). Rating rules: `docs/rating_algorithm.md`.
 * **Authentication & Emerald Safety UI:** Email/Password and native Google Sign-In (`firebase_auth` + `google_sign_in`), animated welcome & onboarding flows, and custom micro-interactions.
 
 ---
@@ -31,7 +32,7 @@
 ## 🗄️ Firestore Collections
 
 * `users/{uid}` — Passenger, operator, and admin user profiles
-* `operators/{operatorId}` — Bus operators (Rapid Penang, Rapid KL and 3 express operators)
+* `operators/{operatorId}` — Bus operators (Rapid Penang, Konsortium Bas Ekspres and the data.gov.my operators)
 * `buses/{busId}` — Bus records (`plateNumber`, `plateKey`, `operatorId`, `operatorName`, `route`, `model`, live telemetry)
 * `ratings/{busId}` — Aggregated safety score (`score`, `tripsCounted`, `isProvisional`, `violationsLast30Days`)
 * `violations/{violationId}` — Speeding violation records indexed by `busId` + `timestamp DESC`
@@ -47,6 +48,7 @@
 * Node.js (`18+`, optional — only needed to run `scripts/reset_demo_buses.mjs`)
 
 ### 2. Install & Run the App
-````bash
+```bash
 flutter pub get
 flutter run
+```
